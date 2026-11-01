@@ -1,5 +1,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { razorpayAdmin } from "./razorpay.ts";
+import { pageBounds, uniqueOrderIds, claimReviewedOrder, readAllRows } from "../_shared/admin-operations.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -52,18 +53,23 @@ Deno.serve(async (req) => {
     if (paymentResponse) return paymentResponse;
 
     // ========== GET ACTIONS ==========
+    if (req.method === "GET" && action === "broadcast_audience") {
+      const customers = await readAllRows(() => supabase.from("customers").select("telegram_id").order("id"));
+      return new Response(JSON.stringify({ total: customers.filter((c: any) => /^\d+$/.test(c.telegram_id)).length }), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
+    }
 
     if (req.method === "GET" && action === "orders") {
       const status = url.searchParams.get("status");
-      let query = supabase.from("orders").select("*").order("created_at", { ascending: false }).limit(500);
+      const paging = pageBounds(url.searchParams.get("page"));
+      let query = supabase.from("orders").select("*", { count: "exact" }).order("created_at", { ascending: false }).order("id").range(paging.start, paging.end);
       if (status && status !== "all") query = query.eq("status", status);
-      const { data, error } = await query;
+      const { data, error, count } = await query;
       if (error) throw error;
 
       // Enrich orders with customer info and purchase history
       const customerIds = [...new Set((data || []).map((o: any) => o.customer_id))];
       const { data: customersData } = await supabase.from("customers").select("telegram_id, username, first_name").in("telegram_id", customerIds);
-      const { data: allOrders } = await supabase.from("orders").select("customer_id, amount, status, quantity").in("customer_id", customerIds);
+      const allOrders = customerIds.length ? await readAllRows(() => supabase.from("orders").select("customer_id, amount, status, quantity").in("customer_id", customerIds).order("id")) : [];
       
       const customerMap: Record<string, any> = {};
       (customersData || []).forEach((c: any) => { customerMap[c.telegram_id] = c; });
@@ -83,22 +89,30 @@ Deno.serve(async (req) => {
         customer_history: customerHistory[o.customer_id] || { total_orders: 0, total_accounts: 0, total_spent: 0, delivered: 0 },
       }));
 
-      return new Response(JSON.stringify({ orders: enrichedOrders }), {
+      const statuses = ["pending", "payment_received", "approved", "delivered", "rejected", "cancelled"];
+      const statusCounts = Object.fromEntries(await Promise.all(statuses.map(async value => {
+        const { count, error } = await supabase.from("orders").select("id", { count: "exact", head: true }).eq("status", value);
+        if (error) throw error;
+        return [value, count || 0];
+      })));
+      return new Response(JSON.stringify({ orders: enrichedOrders, total: count || 0, page: paging.page, page_size: paging.page_size, statusCounts }), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
 
     if (req.method === "GET" && action === "customers") {
       const rawSearch = url.searchParams.get("search") || "";
-      let query = supabase.from("customers").select("*").order("created_at", { ascending: false }).limit(500);
+      const paging = pageBounds(url.searchParams.get("page"));
+      let query = supabase.from("customers").select("*", { count: "exact" }).order("created_at", { ascending: false }).order("id").range(paging.start, paging.end);
       const search = rawSearch.replace(/[^A-Za-z0-9_@ -]/g, "").slice(0, 64);
       if (search) {
         query = query.or(`username.ilike.%${search}%,first_name.ilike.%${search}%,telegram_id.ilike.%${search}%`);
       }
-      const { data, error } = await query;
+      const { data, error, count } = await query;
       if (error) throw error;
       // Get order counts per customer
-      const { data: orders } = await supabase.from("orders").select("customer_id, amount, status, quantity");
+      const ids = (data || []).map((c: any) => c.telegram_id);
+      const orders = ids.length ? await readAllRows(() => supabase.from("orders").select("customer_id, amount, status, quantity").in("customer_id", ids).order("id")) : [];
       const customerStats: Record<string, { total_orders: number; total_spent: number; delivered: number; total_accounts: number }> = {};
       (orders || []).forEach((o: any) => {
         if (!customerStats[o.customer_id]) customerStats[o.customer_id] = { total_orders: 0, total_spent: 0, delivered: 0, total_accounts: 0 };
@@ -109,14 +123,15 @@ Deno.serve(async (req) => {
           customerStats[o.customer_id].total_spent += o.amount;
         }
       });
-      return new Response(JSON.stringify({ customers: data, customerStats }), {
+      return new Response(JSON.stringify({ customers: data, customerStats, total: count || 0, page: paging.page, page_size: paging.page_size }), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
 
     if (req.method === "GET" && action === "customer_orders") {
       const customerId = url.searchParams.get("customer_id");
-      const { data, error } = await supabase.from("orders").select("*").eq("customer_id", customerId).order("created_at", { ascending: false });
+      const data = await readAllRows(() => supabase.from("orders").select("*").eq("customer_id", customerId).order("created_at", { ascending: false }).order("id"));
+      const error = null;
       if (error) throw error;
       return new Response(JSON.stringify({ orders: data }), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -135,13 +150,14 @@ Deno.serve(async (req) => {
       const country = url.searchParams.get("country");
       const type = url.searchParams.get("type");
       const status = url.searchParams.get("inv_status");
-      let query = supabase.from("account_inventory").select("*").order("created_at", { ascending: false }).limit(500);
+      const paging = pageBounds(url.searchParams.get("page"));
+      let query = supabase.from("account_inventory").select("*", { count: "exact" }).order("created_at", { ascending: false }).order("id").range(paging.start, paging.end);
       if (country && country !== "all") query = query.eq("country", country);
       if (type && type !== "all") query = query.eq("account_type", type);
       if (status && status !== "all") query = query.eq("status", status);
-      const { data, error } = await query;
+      const { data, error, count } = await query;
       if (error) throw error;
-      return new Response(JSON.stringify({ inventory: data }), {
+      return new Response(JSON.stringify({ inventory: data, total: count || 0, page: paging.page, page_size: paging.page_size }), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
@@ -167,9 +183,10 @@ Deno.serve(async (req) => {
 
     if (req.method === "GET" && action === "dashboard") {
       // Aggregate stats
-      const { data: allOrders } = await supabase.from("orders").select("amount, status, created_at, country");
-      const { data: allInventory } = await supabase.from("account_inventory").select("country, account_type").eq("status", "available").limit(10000);
-      const { data: allCustomers } = await supabase.from("customers").select("id");
+      const allOrders = await readAllRows(() => supabase.from("orders").select("amount, status, created_at, country").order("id"));
+      const allInventory = await readAllRows(() => supabase.from("account_inventory").select("country, account_type").eq("status", "available").order("id"));
+      const { count: customerCount, error: customerError } = await supabase.from("customers").select("id", { count: "exact", head: true });
+      if (customerError) throw customerError;
 
       const now = new Date();
       const todayStr = now.toISOString().split("T")[0];
@@ -215,7 +232,14 @@ Deno.serve(async (req) => {
         totalRevenue, todayRevenue, weekRevenue, monthRevenue,
         totalOrders, todayOrders, weekOrders, monthOrders,
         deliveredCount, pendingCount,
-        totalCustomers: allCustomers?.length || 0,
+        totalCustomers: customerCount || 0,
+        dailyStats: Object.entries(allOrders.reduce((acc: any, o: any) => {
+          const day = o.created_at.slice(0, 10);
+          acc[day] ||= { orders: 0, delivered: 0, revenue: 0 };
+          acc[day].orders++;
+          if (o.status === "delivered") { acc[day].delivered++; acc[day].revenue += Number(o.amount); }
+          return acc;
+        }, {})).sort(([a], [b]) => b.localeCompare(a)).map(([date, values]: any) => ({ date, ...values })),
         topCountries, stockLevels,
       }), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -269,7 +293,8 @@ Deno.serve(async (req) => {
 
       if (body.action === "approve_payment") {
         const { orderId } = body;
-        await supabase.from("orders").update({ status: "approved" }).eq("order_id", orderId);
+        const claimed = await claimReviewedOrder(supabase, orderId, "approved");
+        if (!claimed) return new Response(JSON.stringify({ error: "Order is no longer eligible for approval. Refresh the orders list." }), { status: 409, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 
         // Notify customer about approval
         if (BOT_TOKEN) {
@@ -301,7 +326,8 @@ Deno.serve(async (req) => {
 
       if (body.action === "reject_payment") {
         const { orderId, reason } = body;
-        await supabase.from("orders").update({ status: "rejected" }).eq("order_id", orderId);
+        const claimed = await claimReviewedOrder(supabase, orderId, "rejected");
+        if (!claimed) return new Response(JSON.stringify({ error: "Order is no longer eligible for rejection. Refresh the orders list." }), { status: 409, headers: { ...corsHeaders, "Content-Type": "application/json" } });
         if (BOT_TOKEN) {
           const { data: order } = await supabase.from("orders").select("customer_id, order_id, quantity, account_type, amount").eq("order_id", orderId).single();
           if (order && order.customer_id && !order.customer_id.startsWith("web_")) {
@@ -418,7 +444,7 @@ Deno.serve(async (req) => {
         if (!BOT_TOKEN) {
           return new Response(JSON.stringify({ error: "Bot token not configured" }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
         }
-        const { data: customers } = await supabase.from("customers").select("telegram_id").not("telegram_id", "is", null);
+        const customers = await readAllRows(() => supabase.from("customers").select("telegram_id").not("telegram_id", "is", null).order("id"));
         const recipients = (customers || []).filter((c: any) => {
           const id = String(c.telegram_id || "");
           return /^\d+$/.test(id); // only real numeric Telegram IDs
@@ -548,7 +574,8 @@ Deno.serve(async (req) => {
         const { telegram_id, message } = body;
         if (!telegram_id || !message || !BOT_TOKEN) return new Response(JSON.stringify({ error: "telegram_id, message required and bot token must be set" }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
         try {
-          await sendTelegramMessage(BOT_TOKEN, telegram_id, message);
+          const sent = await sendTelegramMessage(BOT_TOKEN, telegram_id, message);
+          if (!sent.ok) throw new Error("Telegram did not accept the message");
           return new Response(JSON.stringify({ success: true }), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
         } catch (e) {
           return new Response(JSON.stringify({ error: "Failed to send message" }), { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } });
@@ -557,11 +584,12 @@ Deno.serve(async (req) => {
 
       if (body.action === "bulk_approve") {
         const { orderIds } = body;
-        if (!orderIds || !Array.isArray(orderIds)) return new Response(JSON.stringify({ error: "orderIds array required" }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
-        let delivered = 0, failed = 0, errors: string[] = [];
-        for (const orderId of orderIds) {
+        const ids = uniqueOrderIds(orderIds);
+        let delivered = 0, failed = 0, skipped = 0, errors: string[] = [];
+        for (const orderId of ids) {
           try {
-            await supabase.from("orders").update({ status: "approved" }).eq("order_id", orderId);
+            const claimed = await claimReviewedOrder(supabase, orderId, "approved");
+            if (!claimed) { skipped++; errors.push(`${orderId}: no longer eligible; not changed`); continue; }
             if (BOT_TOKEN) {
               const { data: ord } = await supabase.from("orders").select("customer_id, order_id, quantity, account_type, amount, country").eq("order_id", orderId).single();
               if (ord && ord.customer_id && !ord.customer_id.startsWith("web_")) {
@@ -575,17 +603,18 @@ Deno.serve(async (req) => {
             else { failed++; errors.push(`${orderId}: ${deliverResult.error || "failed"}`); }
           } catch (e) { failed++; errors.push(`${orderId}: ${(e as Error).message}`); }
         }
-        return new Response(JSON.stringify({ success: true, delivered, failed, errors }), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
+        return new Response(JSON.stringify({ success: true, delivered, failed, skipped, errors }), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
       }
 
       // ========== WALLET / TOP-UPS ==========
       if (body.action === "list_topups") {
         const status = (body.status as string) || "pending";
-        let q = supabase.from("wallet_topup_requests").select("*").order("created_at", { ascending: false }).limit(500);
+        const paging = pageBounds(body.page);
+        let q = supabase.from("wallet_topup_requests").select("*", { count: "exact" }).order("created_at", { ascending: false }).order("id").range(paging.start, paging.end);
         if (status !== "all") q = q.eq("status", status);
-        const { data, error } = await q;
+        const { data, error, count } = await q;
         if (error) throw error;
-        return new Response(JSON.stringify({ topups: data || [] }), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
+        return new Response(JSON.stringify({ topups: data || [], total: count || 0, page: paging.page, page_size: paging.page_size }), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
       }
 
       if (body.action === "approve_topup") {
@@ -612,8 +641,9 @@ Deno.serve(async (req) => {
       if (body.action === "reject_topup") {
         const { id, reason } = body;
         if (!id) return new Response(JSON.stringify({ error: "id required" }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
-        const { data: tu } = await supabase.from("wallet_topup_requests").select("*").eq("id", id).single();
-        await supabase.from("wallet_topup_requests").update({ status: "rejected", admin_notes: reason || null, resolved_at: new Date().toISOString() }).eq("id", id);
+        const { data: tu, error: rejectError } = await supabase.from("wallet_topup_requests").update({ status: "rejected", admin_notes: reason || null, resolved_at: new Date().toISOString() }).eq("id", id).eq("status", "pending").select("*").maybeSingle();
+        if (rejectError) throw rejectError;
+        if (!tu) return new Response(JSON.stringify({ error: "Top-up is no longer pending" }), { status: 409, headers: { ...corsHeaders, "Content-Type": "application/json" } });
         if (tu && BOT_TOKEN && !tu.telegram_id.startsWith("web_")) {
           await sendTelegramMessage(BOT_TOKEN, tu.telegram_id,
             `❌ *Top-up Rejected*\n\n${tu.currency === "INR" ? "₹" : "$"}${Number(tu.amount).toFixed(2)} ${tu.currency}${reason ? `\n\n📝 ${reason}` : ""}\n\nContact support if you believe this is a mistake.`);
@@ -713,10 +743,11 @@ Deno.serve(async (req) => {
 
       if (body.action === "bulk_reject") {
         const { orderIds, reason } = body;
-        if (!orderIds || !Array.isArray(orderIds)) return new Response(JSON.stringify({ error: "orderIds array required" }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
-        let rejected = 0;
-        for (const orderId of orderIds) {
-          await supabase.from("orders").update({ status: "rejected" }).eq("order_id", orderId);
+        const ids = uniqueOrderIds(orderIds);
+        let rejected = 0, skipped = 0;
+        for (const orderId of ids) {
+          const claimed = await claimReviewedOrder(supabase, orderId, "rejected");
+          if (!claimed) { skipped++; continue; }
           if (BOT_TOKEN) {
             const { data: order } = await supabase.from("orders").select("customer_id, order_id, quantity, account_type, amount").eq("order_id", orderId).single();
             if (order && order.customer_id && !order.customer_id.startsWith("web_")) {
@@ -727,7 +758,7 @@ Deno.serve(async (req) => {
           if (order) await supabase.from("conversation_states").update({ state: "idle", pending_order_id: null, updated_at: new Date().toISOString() }).eq("chat_id", order.customer_id);
           rejected++;
         }
-        return new Response(JSON.stringify({ success: true, rejected }), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
+        return new Response(JSON.stringify({ success: true, rejected, skipped }), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
       }
     }
     if (req.method === "GET" && action === "crypto_wallets") {
