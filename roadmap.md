@@ -1,5 +1,7 @@
-# Razorpay tracking
-- [x] Add private payment history and complete summary queries.
-- [x] Add authenticated, read-only Razorpay status checks and webhook issue recording.
-- [x] Add payment tracking, filters, and history to both admin pages.
-- [x] Test payment classifications and verify both real admin pages and a successful live provider check.
+# Admin panel repairs
+- [x] Add counted pagination to orders, customers, inventory, and top-ups in both panels.
+- [x] Restore Dashboard navigation and refresh the active view reliably.
+- [x] Make canceling top-up rejection do nothing.
+- [x] Guard bulk approval/rejection against ineligible or already processed orders.
+- [x] Add missing standalone customer and wallet tools using existing authenticated actions.
+- [x] Run focused regression tests, deploy the admin API, and verify authenticated flows in both panels.

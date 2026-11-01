@@ -10,7 +10,7 @@ const text = (value: string) => labels[value] || value.replace(/_/g, " ");
 const time = (value: string | null) => value ? new Date(value).toLocaleString() : "—";
 const field = "h-10 rounded-md border border-input bg-background px-3 text-sm text-foreground min-w-0";
 
-export default function RazorpayPayments({ apiFetch, baseUrl }: { apiFetch: (url: string, options?: RequestInit) => Promise<any>; baseUrl: string }) {
+export default function RazorpayPayments({ apiFetch, baseUrl, refreshSignal = 0 }: { apiFetch: (url: string, options?: RequestInit) => Promise<any>; baseUrl: string; refreshSignal?: number }) {
   const [status, setStatus] = useState("all"), [purpose, setPurpose] = useState("all"), [search, setSearch] = useState("");
   const [from, setFrom] = useState(""), [to, setTo] = useState(""), [page, setPage] = useState(1);
   const [report, setReport] = useState<Report | null>(null), [loading, setLoading] = useState(false), [error, setError] = useState("");
@@ -30,7 +30,7 @@ export default function RazorpayPayments({ apiFetch, baseUrl }: { apiFetch: (url
     } catch (e) { if (version === request.current) setError(e instanceof Error ? e.message : "Could not load payments"); }
     finally { if (version === request.current) setLoading(false); }
   }, [apiFetch, baseUrl, from, to, page, purpose, search, status]);
-  useEffect(() => { const timer = window.setTimeout(load, 250); return () => { clearTimeout(timer); request.current++; }; }, [load]);
+  useEffect(() => { const timer = window.setTimeout(load, 250); return () => { clearTimeout(timer); request.current++; }; }, [load, refreshSignal]);
   const events = async (id?: string) => {
     setError("");
     try {

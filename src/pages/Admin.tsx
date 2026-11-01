@@ -1,8 +1,9 @@
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { Helmet } from "react-helmet-async";
 import { Button } from "@/components/ui/button";
 import { createInventoryZip, saveInventoryZip } from "@/lib/inventory-zip";
 import RazorpayPayments from "@/components/RazorpayPayments";
+import AdminPagination from "@/components/AdminPagination";
 
 const AdminHelmet = () => (
   <Helmet>
@@ -56,7 +57,7 @@ interface Order { id: string; order_id: string; customer_id: string; username: s
 interface Customer { id: string; telegram_id: string; username: string | null; first_name: string | null; country: string | null; referral_code: string | null; created_at: string; is_blocked?: boolean; }
 interface PricingRow { id: string; country_code: string; country_name: string; flag: string; regular_price: number; aged_price: number; regular_price_usdt: number; aged_price_usdt: number; }
 interface InventoryItem { id: string; file_name: string; file_path: string; account_type: string; country: string; status: string; order_id: string | null; created_at: string; }
-interface DashboardData { totalRevenue: number; todayRevenue: number; weekRevenue: number; monthRevenue: number; totalOrders: number; todayOrders: number; weekOrders: number; monthOrders: number; deliveredCount: number; pendingCount: number; totalCustomers: number; topCountries: { country: string; revenue: number }[]; stockLevels: Record<string, { regular: number; aged: number }>; }
+interface DashboardData { dailyStats?: { date: string; orders: number; delivered: number; revenue: number }[]; totalRevenue: number; todayRevenue: number; weekRevenue: number; monthRevenue: number; totalOrders: number; todayOrders: number; weekOrders: number; monthOrders: number; deliveredCount: number; pendingCount: number; totalCustomers: number; topCountries: { country: string; revenue: number }[]; stockLevels: Record<string, { regular: number; aged: number }>; }
 interface InventoryStats { [country: string]: { [type: string]: { available: number; total: number } } }
 
 interface CryptoWallet { id: string; coin_name: string; coin_symbol: string; network: string; wallet_address: string; is_active: boolean; created_at: string; updated_at: string; }
@@ -69,6 +70,13 @@ interface TopupRow { id: string; telegram_id: string; username: string | null; a
 interface WalletTx { id: string; telegram_id: string; currency: string; amount: number; type: string; note: string | null; created_at: string; }
 
 const Admin = () => {
+  const listRequests = useRef({ orders: 0, customers: 0, inventory: 0, topups: 0 });
+  const [pages, setPages] = useState({ orders: 1, customers: 1, inventory: 1, topups: 1 });
+  const [totals, setTotals] = useState({ orders: 0, customers: 0, inventory: 0, topups: 0 });
+  const [statusCounts, setStatusCounts] = useState<Record<string, number>>({});
+  const [audience, setAudience] = useState<number | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [razorpayRefresh, setRazorpayRefresh] = useState(0);
   const [password, setPassword] = useState("");
   const [adminKey, setAdminKey] = useState(() => localStorage.getItem("admin_key") || "");
   const [isAuth, setIsAuth] = useState(false);
@@ -156,74 +164,87 @@ const Admin = () => {
 
   const fetchOrders = useCallback(async () => {
     if (!adminKey) return;
+    const version = ++listRequests.current.orders;
     setLoading(true); setError("");
     try {
-      const result = await apiFetch(`${baseUrl}/admin-api?action=orders&status=${statusFilter}`);
+      const result = await apiFetch(`${baseUrl}/admin-api?action=orders&status=${statusFilter}&page=${pages.orders}`);
+      if (version !== listRequests.current.orders) return;
       if (result.error) throw new Error(result.error);
-      setOrders(result.orders || []); setIsAuth(true);
+      setOrders(result.orders || []); setTotals(p => ({ ...p, orders: result.total || 0 })); setStatusCounts(result.statusCounts || {}); setSelectedOrderIds(new Set()); setIsAuth(true);
     } catch (err: any) { if (err.message !== "Unauthorized") setError(err.message); }
     finally { setLoading(false); }
-  }, [adminKey, statusFilter, apiFetch, baseUrl]);
+  }, [adminKey, statusFilter, pages.orders, apiFetch, baseUrl]);
 
   const fetchInventory = useCallback(async () => {
     if (!adminKey) return;
     try {
       const result = await apiFetch(`${baseUrl}/upload-master?action=inventory`);
-      if (!result.error) setInventory(result.stats || null);
-    } catch {}
+      if (result.error) throw new Error(result.error);
+      setInventory(result.stats || null);
+    } catch (err: any) { if (err.message !== "Unauthorized") setError(err.message || "Could not refresh this view"); }
   }, [adminKey, apiFetch, baseUrl]);
 
   const fetchDashboard = useCallback(async () => {
     if (!adminKey) return;
     try {
       const result = await apiFetch(`${baseUrl}/admin-api?action=dashboard`);
-      if (!result.error) setDashboard(result);
-    } catch {}
+      if (result.error) throw new Error(result.error);
+      setDashboard(result);
+    } catch (err: any) { if (err.message !== "Unauthorized") setError(err.message || "Could not refresh this view"); }
   }, [adminKey, apiFetch, baseUrl]);
 
   const fetchCustomers = useCallback(async () => {
     if (!adminKey) return;
+    const version = ++listRequests.current.customers;
     try {
       const searchParam = customerSearch ? `&search=${encodeURIComponent(customerSearch)}` : "";
-      const result = await apiFetch(`${baseUrl}/admin-api?action=customers${searchParam}`);
-      if (!result.error) { setCustomers(result.customers || []); setCustomerStats(result.customerStats || {}); }
-    } catch {}
-  }, [adminKey, apiFetch, baseUrl, customerSearch]);
+      const result = await apiFetch(`${baseUrl}/admin-api?action=customers&page=${pages.customers}${searchParam}`);
+      if (version !== listRequests.current.customers) return;
+      if (result.error) throw new Error(result.error);
+      { setCustomers(result.customers || []); setCustomerStats(result.customerStats || {}); setTotals(p => ({ ...p, customers: result.total || 0 })); }
+    } catch (err: any) { if (err.message !== "Unauthorized") setError(err.message || "Could not refresh this view"); }
+  }, [adminKey, apiFetch, baseUrl, customerSearch, pages.customers]);
 
   const fetchPricing = useCallback(async () => {
     if (!adminKey) return;
     try {
       const result = await apiFetch(`${baseUrl}/admin-api?action=pricing`);
-      if (!result.error) setPricing(result.pricing || []);
-    } catch {}
+      if (result.error) throw new Error(result.error);
+      setPricing(result.pricing || []);
+    } catch (err: any) { if (err.message !== "Unauthorized") setError(err.message || "Could not refresh this view"); }
   }, [adminKey, apiFetch, baseUrl]);
 
   const fetchInventoryList = useCallback(async () => {
     if (!adminKey) return;
+    const version = ++listRequests.current.inventory;
     try {
-      const result = await apiFetch(`${baseUrl}/admin-api?action=inventory_list&country=${invFilterCountry}&type=${invFilterType}&inv_status=${invFilterStatus}`);
-      if (!result.error) {
+      const result = await apiFetch(`${baseUrl}/admin-api?action=inventory_list&country=${invFilterCountry}&type=${invFilterType}&inv_status=${invFilterStatus}&page=${pages.inventory}`);
+      if (version !== listRequests.current.inventory) return;
+      if (result.error) throw new Error(result.error);
+      {
         const items: InventoryItem[] = result.inventory || [];
-        setInventoryList(items);
+        setInventoryList(items); setTotals(p => ({ ...p, inventory: result.total || 0 }));
         setSelectedInvIds(previous => new Set([...previous].filter(id => items.some(item => item.id === id))));
       }
-    } catch {}
-  }, [adminKey, apiFetch, baseUrl, invFilterCountry, invFilterType, invFilterStatus]);
+    } catch (err: any) { if (err.message !== "Unauthorized") setError(err.message || "Could not refresh this view"); }
+  }, [adminKey, apiFetch, baseUrl, invFilterCountry, invFilterType, invFilterStatus, pages.inventory]);
 
   const fetchCryptoWallets = useCallback(async () => {
     if (!adminKey) return;
     try {
       const result = await apiFetch(`${baseUrl}/admin-api?action=crypto_wallets`);
-      if (!result.error) setCryptoWallets(result.wallets || []);
-    } catch {}
+      if (result.error) throw new Error(result.error);
+      setCryptoWallets(result.wallets || []);
+    } catch (err: any) { if (err.message !== "Unauthorized") setError(err.message || "Could not refresh this view"); }
   }, [adminKey, apiFetch, baseUrl]);
 
   const fetchUpiWallets = useCallback(async () => {
     if (!adminKey) return;
     try {
       const result = await apiFetch(`${baseUrl}/admin-api?action=upi_wallets`);
-      if (!result.error) setUpiWallets(result.wallets || []);
-    } catch {}
+      if (result.error) throw new Error(result.error);
+      setUpiWallets(result.wallets || []);
+    } catch (err: any) { if (err.message !== "Unauthorized") setError(err.message || "Could not refresh this view"); }
   }, [adminKey, apiFetch, baseUrl]);
 
   useEffect(() => {
@@ -339,8 +360,9 @@ const Admin = () => {
     setViewingCustomerOrders(customerId);
     try {
       const result = await apiFetch(`${baseUrl}/admin-api?action=customer_orders&customer_id=${customerId}`);
+      if (result.error) throw new Error(result.error);
       setCustomerOrders(result.orders || []);
-    } catch {}
+    } catch (err: any) { if (err.message !== "Unauthorized") setError(err.message || "Could not refresh this view"); }
   };
 
   const toggleBlockCustomer = async (telegramId: string, block: boolean) => {
@@ -369,7 +391,7 @@ const Admin = () => {
     try {
       const result = await apiFetch(`${baseUrl}/admin-api`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "bulk_approve", orderIds: Array.from(selectedOrderIds) }) });
       if (result.error) throw new Error(result.error);
-      setSuccessMsg(`✅ Bulk approve: ${result.delivered} delivered, ${result.failed} failed`);
+      setSuccessMsg(`✅ Bulk approve: ${result.delivered} delivered, ${result.failed} failed, ${result.skipped || 0} skipped`);
       if (result.errors?.length) setError(result.errors.join("; "));
       setSelectedOrderIds(new Set()); fetchOrders(); fetchInventory(); fetchDashboard();
     } catch (err: any) { if (err.message !== "Unauthorized") setError(err.message); } finally { setBulkActioning(false); }
@@ -382,7 +404,7 @@ const Admin = () => {
     try {
       const result = await apiFetch(`${baseUrl}/admin-api`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "bulk_reject", orderIds: Array.from(selectedOrderIds), reason: reason || "" }) });
       if (result.error) throw new Error(result.error);
-      setSuccessMsg(`❌ Bulk reject: ${result.rejected} orders rejected`);
+      setSuccessMsg(`❌ Bulk reject: ${result.rejected} orders rejected, ${result.skipped || 0} skipped`);
       setSelectedOrderIds(new Set()); fetchOrders();
     } catch (err: any) { if (err.message !== "Unauthorized") setError(err.message); } finally { setBulkActioning(false); }
   };
@@ -421,6 +443,7 @@ const Admin = () => {
   };
 
   const dailyStats = useMemo(() => {
+    if (dashboard?.dailyStats) return dashboard.dailyStats;
     const statsMap: Record<string, { orders: number; delivered: number; revenue: number; rejected: number; countries: Record<string, number> }> = {};
     orders.forEach((o) => {
       const day = new Date(o.created_at).toLocaleDateString("en-CA");
@@ -431,7 +454,7 @@ const Admin = () => {
       statsMap[day].countries[o.country] = (statsMap[day].countries[o.country] || 0) + 1;
     });
     return Object.entries(statsMap).sort(([a], [b]) => b.localeCompare(a)).map(([date, data]) => ({ date, ...data }));
-  }, [orders]);
+  }, [orders, dashboard]);
 
   const addCryptoWallet = async () => {
     if (!newWallet.coin_name || !newWallet.coin_symbol || !newWallet.wallet_address) return;
@@ -495,12 +518,14 @@ const Admin = () => {
   // ===== Wallets =====
   const fetchTopups = useCallback(async () => {
     if (!adminKey) return;
+    const version = ++listRequests.current.topups;
     try {
-      const result = await apiFetch(`${baseUrl}/admin-api`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "list_topups", status: topupFilter }) });
+      const result = await apiFetch(`${baseUrl}/admin-api`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "list_topups", status: topupFilter, page: pages.topups }) });
+      if (version !== listRequests.current.topups) return;
       if (result.error) throw new Error(result.error);
-      setTopups(result.topups || []);
+      setTopups(result.topups || []); setTotals(p => ({ ...p, topups: result.total || 0 }));
     } catch (err: any) { if (err.message !== "Unauthorized") setError(err.message); }
-  }, [adminKey, baseUrl, apiFetch, topupFilter]);
+  }, [adminKey, baseUrl, apiFetch, topupFilter, pages.topups]);
 
   const approveTopup = async (id: string) => {
     setTopupBusyId(id); setError(""); setSuccessMsg("");
@@ -513,7 +538,8 @@ const Admin = () => {
   };
 
   const rejectTopup = async (id: string) => {
-    const reason = prompt("Rejection reason (optional):") || "";
+    const reason = prompt("Rejection reason (optional):");
+    if (reason === null) return;
     setTopupBusyId(id); setError(""); setSuccessMsg("");
     try {
       const result = await apiFetch(`${baseUrl}/admin-api`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "reject_topup", id, reason }) });
@@ -548,7 +574,38 @@ const Admin = () => {
 
   useEffect(() => { if (adminKey && activeTab === "wallets") fetchTopups(); }, [activeTab, fetchTopups, adminKey]);
 
+
+  const fetchAudience = useCallback(async () => {
+    try {
+      const result = await apiFetch(`${baseUrl}/admin-api?action=broadcast_audience`);
+      if (result.error) throw new Error(result.error);
+      setAudience(result.total);
+    } catch (err: any) { if (err.message !== "Unauthorized") setError(err.message); }
+  }, [apiFetch, baseUrl]);
+  useEffect(() => { if (adminKey && activeTab === "broadcast") fetchAudience(); }, [activeTab, adminKey, fetchAudience]);
+  const changePage = (kind: keyof typeof pages, page: number) => {
+    setSelectedOrderIds(new Set()); setSelectedInvIds(new Set());
+    setPages(p => ({ ...p, [kind]: page }));
+  };
+  const refreshActiveView = async () => {
+    setRefreshing(true); setError("");
+    try {
+      if (activeTab === "dashboard") await fetchDashboard();
+      if (activeTab === "orders") await fetchOrders();
+      if (activeTab === "inventory") await Promise.all([fetchInventoryList(), fetchInventory(), fetchPricing()]);
+      if (activeTab === "customers") await (viewingCustomerOrders ? viewCustomerOrders(viewingCustomerOrders) : fetchCustomers());
+      if (activeTab === "pricing") await fetchPricing();
+      if (activeTab === "crypto") await fetchCryptoWallets();
+      if (activeTab === "upi") await fetchUpiWallets();
+      if (activeTab === "wallets") await Promise.all([fetchTopups(), ...(walletLookup.trim() ? [lookupWallet()] : [])]);
+      if (activeTab === "broadcast") await fetchAudience();
+      if (activeTab === "razorpay") setRazorpayRefresh(n => n + 1);
+    } finally { setRefreshing(false); }
+  };
+  const eligibleOrders = orders.filter(o => o.status === "payment_received" && !o.delivered_at && !o.delivery_file_path);
+
   const TABS: { key: TabType; label: string; icon: React.ReactNode }[] = [
+    { key: "dashboard", label: "Dashboard", icon: <BarChart3 className="w-4 h-4" /> },
     { key: "orders", label: "Orders", icon: <Package className="w-4 h-4" /> },
     { key: "inventory", label: "Inventory", icon: <Database className="w-4 h-4" /> },
     { key: "customers", label: "Customers", icon: <Users className="w-4 h-4" /> },
@@ -595,9 +652,9 @@ const Admin = () => {
             <a href="/landing.html" title="Home" className="p-2 rounded-lg bg-secondary hover:bg-secondary/80 transition-colors inline-flex">
               <Home className="w-4 h-4" />
             </a>
-            <button onClick={() => { fetchOrders(); fetchInventory(); fetchDashboard(); }} disabled={loading} className="p-2 rounded-lg bg-secondary hover:bg-secondary/80 transition-colors">
-              <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
-            </button>
+            <Button onClick={refreshActiveView} disabled={refreshing} variant="outline" size="icon" aria-label="Refresh current view" title="Refresh current view">
+              <RefreshCw className={`w-4 h-4 ${refreshing ? "animate-spin" : ""}`} />
+            </Button>
             <button onClick={handleLogout} className="flex items-center gap-2 px-3 py-2 rounded-lg bg-destructive/20 text-destructive hover:bg-destructive/30 transition-colors text-sm">
               <LogOut className="w-4 h-4" /> Logout
             </button>
@@ -617,7 +674,7 @@ const Admin = () => {
           ))}
         </div>
 
-        {activeTab === "razorpay" && <RazorpayPayments apiFetch={apiFetch} baseUrl={baseUrl} />}
+        {activeTab === "razorpay" && <RazorpayPayments refreshSignal={razorpayRefresh} apiFetch={apiFetch} baseUrl={baseUrl} />}
         {/* ==================== DASHBOARD TAB ==================== */}
         {activeTab === "dashboard" && dashboard && (
           <div className="space-y-6">
@@ -723,10 +780,10 @@ const Admin = () => {
           <>
             <div className="flex flex-wrap gap-2 mb-4">
               {STATUS_OPTIONS.map((s) => (
-                <button key={s} onClick={() => { setStatusFilter(s); setSelectedOrderIds(new Set()); }}
+                <button key={s} onClick={() => { setStatusFilter(s); changePage("orders", 1); }}
                   className={`px-3 py-1.5 rounded-lg text-xs md:text-sm font-medium transition-all ${statusFilter === s ? "bg-primary text-primary-foreground" : "bg-secondary text-muted-foreground hover:text-foreground"}`}>
                   {s === "all" ? "All" : s.replace("_", " ").replace(/\b\w/g, c => c.toUpperCase())}
-                  {s !== "all" && ` (${orders.filter(o => o.status === s).length})`}
+                  {s !== "all" && ` (${statusCounts[s] || 0})`}
                 </button>
               ))}
             </div>
@@ -752,10 +809,10 @@ const Admin = () => {
                 <table className="w-full text-sm">
                   <thead><tr className="border-b border-border">
                     <th className="px-3 py-3"><input type="checkbox" onChange={(e) => {
-                      const filtered = orders.filter(o => statusFilter === "all" || o.status === statusFilter);
+                      const filtered = eligibleOrders;
                       if (e.target.checked) setSelectedOrderIds(new Set(filtered.map(o => o.order_id)));
                       else setSelectedOrderIds(new Set());
-                    }} checked={selectedOrderIds.size > 0 && selectedOrderIds.size === orders.filter(o => statusFilter === "all" || o.status === statusFilter).length} /></th>
+                    }} aria-label="Select eligible orders on this page" disabled={bulkActioning || eligibleOrders.length === 0} checked={eligibleOrders.length > 0 && selectedOrderIds.size === eligibleOrders.length} /></th>
                     {["Order ID", "Customer", "Country", "Type", "Qty", "Amount", "Payment", "Status", "Date", "Actions"].map(h => <th key={h} className="text-left px-4 py-3 text-muted-foreground font-medium">{h}</th>)}
                   </tr></thead>
                   <tbody>
@@ -764,7 +821,7 @@ const Admin = () => {
                       const hist = order.customer_history;
                       return (
                         <tr key={order.id} className={`border-b border-border/50 hover:bg-secondary/30 transition-colors ${selectedOrderIds.has(order.order_id) ? "bg-primary/5" : ""}`}>
-                          <td className="px-3 py-3"><input type="checkbox" checked={selectedOrderIds.has(order.order_id)} onChange={(e) => {
+                          <td className="px-3 py-3"><input type="checkbox" aria-label={`Select order ${order.order_id}`} disabled={bulkActioning || !eligibleOrders.some(o => o.order_id === order.order_id)} checked={selectedOrderIds.has(order.order_id)} onChange={(e) => {
                             const s = new Set(selectedOrderIds); if (e.target.checked) s.add(order.order_id); else s.delete(order.order_id); setSelectedOrderIds(s);
                           }} /></td>
                           <td className="px-4 py-3 font-mono text-xs text-primary">{order.order_id}</td>
@@ -822,7 +879,7 @@ const Admin = () => {
                                 </label>
                               )}
                               {order.delivery_file_path && (
-                                <button onClick={() => getDownloadUrl(order.delivery_file_path!)} className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[hsl(var(--success))]/20 text-[hsl(var(--success))] text-xs font-medium">
+                                <button onClick={() => { if (order.delivery_file_path) getDownloadUrl(order.delivery_file_path); }} className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[hsl(var(--success))]/20 text-[hsl(var(--success))] text-xs font-medium">
                                   <Download className="w-3.5 h-3.5" /> DL
                                 </button>
                               )}
@@ -835,6 +892,7 @@ const Admin = () => {
                   </tbody>
                 </table>
               </div>
+              <AdminPagination label="Orders" page={pages.orders} total={totals.orders} busy={loading || bulkActioning} onChange={page => changePage("orders", page)} />
             </div>
           </>
         )}
@@ -897,16 +955,16 @@ const Admin = () => {
             <div className="glass rounded-2xl p-5">
               <div className="flex flex-wrap items-center gap-3 mb-4">
                 <h3 className="font-semibold flex items-center gap-2"><Database className="w-4 h-4 text-primary" /> Inventory Items</h3>
-                <select value={invFilterCountry} onChange={(e) => setInvFilterCountry(e.target.value)} className="bg-secondary border border-border rounded-lg px-2 py-1 text-xs text-foreground">
+                <select value={invFilterCountry} onChange={(e) => { setInvFilterCountry(e.target.value); changePage("inventory", 1); }} className="bg-secondary border border-border rounded-lg px-2 py-1 text-xs text-foreground">
                   <option value="all">All Countries</option>
                   {dynamicCountries.map(c => <option key={c.code} value={c.code}>{c.flag} {c.name}</option>)}
                 </select>
-                <select value={invFilterType} onChange={(e) => setInvFilterType(e.target.value)} className="bg-secondary border border-border rounded-lg px-2 py-1 text-xs text-foreground">
+                <select value={invFilterType} onChange={(e) => { setInvFilterType(e.target.value); changePage("inventory", 1); }} className="bg-secondary border border-border rounded-lg px-2 py-1 text-xs text-foreground">
                   <option value="all">All Types</option>
                   <option value="regular">Regular</option>
                   <option value="aged">Aged</option>
                 </select>
-                <select value={invFilterStatus} onChange={(e) => setInvFilterStatus(e.target.value)} className="bg-secondary border border-border rounded-lg px-2 py-1 text-xs text-foreground">
+                <select value={invFilterStatus} onChange={(e) => { setInvFilterStatus(e.target.value); changePage("inventory", 1); }} className="bg-secondary border border-border rounded-lg px-2 py-1 text-xs text-foreground">
                   <option value="available">Available</option>
                   <option value="allocated">Allocated</option>
                   <option value="all">All</option>
@@ -927,7 +985,7 @@ const Admin = () => {
               <div className="overflow-x-auto max-h-96 overflow-y-auto">
                 <table className="w-full text-xs">
                   <thead><tr className="border-b border-border">
-                    <th className="px-2 py-2"><input type="checkbox" onChange={(e) => { if (e.target.checked) setSelectedInvIds(new Set(inventoryList.map(i => i.id))); else setSelectedInvIds(new Set()); }} /></th>
+                    <th className="px-2 py-2"><input type="checkbox" aria-label="Select inventory on this page" checked={inventoryList.length > 0 && selectedInvIds.size === inventoryList.length} onChange={(e) => { if (e.target.checked) setSelectedInvIds(new Set(inventoryList.map(i => i.id))); else setSelectedInvIds(new Set()); }} /></th>
                     {["File", "Country", "Type", "Status", "Order", "Date"].map(h => <th key={h} className="text-left px-2 py-2 text-muted-foreground">{h}</th>)}
                   </tr></thead>
                   <tbody>
@@ -946,6 +1004,7 @@ const Admin = () => {
                   </tbody>
                 </table>
               </div>
+              <AdminPagination label="Inventory" page={pages.inventory} total={totals.inventory} busy={!!zipProgress || deletingInv} onChange={page => changePage("inventory", page)} />
             </div>
           </div>
         )}
@@ -983,11 +1042,11 @@ const Admin = () => {
             ) : (
               <div className="glass rounded-2xl overflow-hidden">
                 <div className="px-5 py-4 border-b border-border flex flex-wrap items-center gap-3">
-                  <h3 className="font-semibold flex items-center gap-2"><Users className="w-4 h-4 text-primary" /> All Customers ({customers.length})</h3>
+                  <h3 className="font-semibold flex items-center gap-2"><Users className="w-4 h-4 text-primary" /> All Customers ({totals.customers})</h3>
                   <div className="flex items-center gap-2 ml-auto">
                     <div className="relative">
                       <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-                      <input type="text" value={customerSearch} onChange={(e) => setCustomerSearch(e.target.value)}
+                      <input type="text" value={customerSearch} onChange={(e) => { setCustomerSearch(e.target.value); changePage("customers", 1); }}
                         onKeyDown={(e) => { if (e.key === "Enter") fetchCustomers(); }}
                         placeholder="Search username, name, ID..."
                         className="bg-secondary border border-border rounded-lg pl-9 pr-3 py-1.5 text-xs text-foreground w-48 focus:outline-none focus:ring-1 focus:ring-primary/50" />
@@ -1062,6 +1121,7 @@ const Admin = () => {
                     </tbody>
                   </table>
                 </div>
+                <AdminPagination label="Customers" page={pages.customers} total={totals.customers} onChange={page => changePage("customers", page)} />
               </div>
             )}
           </div>
@@ -1410,7 +1470,7 @@ const Admin = () => {
                 <h3 className="font-semibold flex items-center gap-2"><Wallet className="w-5 h-5 text-primary" /> Wallet Top-up Requests</h3>
                 <div className="flex gap-1.5">
                   {(["pending", "approved", "rejected", "all"] as const).map(s => (
-                    <button key={s} onClick={() => setTopupFilter(s)}
+                    <button key={s} onClick={() => { setTopupFilter(s); changePage("topups", 1); }}
                       className={`px-3 py-1.5 rounded-lg text-xs font-medium ${topupFilter === s ? "bg-primary text-primary-foreground" : "bg-secondary text-muted-foreground"}`}>
                       {s}
                     </button>
@@ -1450,6 +1510,7 @@ const Admin = () => {
                   </table>
                 </div>
               )}
+              <AdminPagination label="Top-ups" page={pages.topups} total={totals.topups} busy={!!topupBusyId} onChange={page => changePage("topups", page)} />
             </div>
 
             {/* Manual adjust */}
@@ -1518,11 +1579,11 @@ const Admin = () => {
         {activeTab === "broadcast" && (
           <div className="glass rounded-2xl p-6 max-w-2xl">
             <h3 className="font-semibold mb-4 flex items-center gap-2"><Megaphone className="w-5 h-5 text-primary" /> Broadcast Message</h3>
-            <p className="text-xs text-muted-foreground mb-4">Send a message to ALL customers via Telegram. Supports Markdown formatting.</p>
-            <textarea value={broadcastMsg} onChange={(e) => setBroadcastMsg(e.target.value)} rows={6} placeholder="Type your announcement here...&#10;&#10;Supports *bold*, _italic_, `code`, etc."
+            <p className="text-xs text-muted-foreground mb-4">Send a message to ALL customers via Telegram. Plain text messages.</p>
+            <textarea value={broadcastMsg} onChange={(e) => setBroadcastMsg(e.target.value)} rows={6} placeholder="Type your announcement here...&#10;&#10;"
               className="w-full bg-secondary/50 border border-border rounded-xl px-4 py-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary/50 resize-none mb-4" />
             <div className="flex items-center justify-between">
-              <span className="text-xs text-muted-foreground">{customers.length || "?"} customers will receive this</span>
+              <span className="text-xs text-muted-foreground">{audience ?? "…"} Telegram recipients</span>
               <button onClick={sendBroadcast} disabled={broadcasting || !broadcastMsg.trim()}
                 className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-primary text-primary-foreground font-medium hover:shadow-[0_0_20px_hsl(var(--primary)/0.3)] transition-all disabled:opacity-50">
                 <Send className="w-4 h-4" /> {broadcasting ? "Sending..." : "Send Broadcast"}
