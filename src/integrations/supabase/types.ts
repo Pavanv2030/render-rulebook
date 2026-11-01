@@ -958,6 +958,10 @@ export type Database = {
         Args: { _claim: string; _order_id: string }
         Returns: boolean
       }
+      release_rejected_delivery: {
+        Args: { _claim: string; _order_id: string }
+        Returns: boolean
+      }
       request_seller_withdrawal: {
         Args: {
           _address: string

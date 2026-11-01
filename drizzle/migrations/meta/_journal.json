@@ -43,6 +43,13 @@
       "when": 1793525802862,
       "tag": "0005_support_seller_ledger_types_and_safe_release",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1793560704513,
+      "tag": "0006_release_rejected_delivery",
+      "breakpoints": true
     }
   ]
 }
