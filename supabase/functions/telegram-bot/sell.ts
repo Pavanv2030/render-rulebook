@@ -1,6 +1,8 @@
 // Sell-account flow using MTKruto for Telegram MTProto auth
 // State machine stored in `sell_sessions` table; submissions in `account_submissions`
 import { Client, StorageMemory } from "jsr:@mtkruto/mtkruto@0.132.0";
+import { encryptSession, decryptSession } from "../_shared/session-crypto.ts";
+import { escapeTelegram } from "../_shared/security.ts";
 
 const SYMBOL = "₹";
 
@@ -25,6 +27,7 @@ async function getOrCreateWallet(supabase: any, telegramId: string) {
 }
 
 async function setSellState(supabase: any, chatId: string, patch: any) {
+  if (typeof patch.mtproto_session === "string" && patch.mtproto_session) patch = { ...patch, mtproto_session: await encryptSession(patch.mtproto_session, `sell_sessions:${chatId}`) };
   await supabase.from("sell_sessions").upsert(
     { chat_id: chatId, ...patch, updated_at: new Date().toISOString() },
     { onConflict: "chat_id" }
@@ -33,6 +36,7 @@ async function setSellState(supabase: any, chatId: string, patch: any) {
 
 async function getSellState(supabase: any, chatId: string) {
   const { data } = await supabase.from("sell_sessions").select("*").eq("chat_id", chatId).maybeSingle();
+  if (data?.mtproto_session) data.mtproto_session = await decryptSession(data.mtproto_session, `sell_sessions:${chatId}`);
   return data;
 }
 
@@ -359,7 +363,7 @@ async function finalizeSubmission(supabase: any, botToken: string, chatId: strin
   // Get pricing
   const { data: pricing } = await supabase.from("sell_pricing").select("*")
     .eq("country_code", st.country_code).eq("service", st.service).maybeSingle();
-  const priceInr = Number(pricing?.price_inr || 0);
+  let priceInr = Number(pricing?.price_inr || 0);
   const priceUsdt = Number(pricing?.price_usdt || 0);
 
   // Export session
@@ -370,31 +374,14 @@ async function finalizeSubmission(supabase: any, botToken: string, chatId: strin
   } catch {}
   await client.disconnect().catch(() => {});
 
-  // Insert submission (auto-credit)
-  await supabase.from("account_submissions").insert({
-    seller_telegram_id: chatId,
-    seller_username: username,
-    country_code: st.country_code,
-    service: st.service,
-    phone_number: st.phone_number,
-    session_string: session,
-    price_inr: priceInr,
-    price_usdt: priceUsdt,
-    status: "approved",
-    credited_at: new Date().toISOString(),
+  if (!session) throw new Error("Session export failed");
+  const { data: credited, error: creditError } = await supabase.rpc("credit_seller_submission", {
+    _chat_id: chatId, _username: username, _country: st.country_code, _service: st.service, _phone: st.phone_number,
+    _encrypted_session: await encryptSession(session, `account_submissions:${chatId}`),
   });
-
-  // Credit wallet (atomic-ish)
-  const wallet = await getOrCreateWallet(supabase, chatId);
-  const newBal = Number(wallet.balance_inr) + priceInr;
-  const newEarned = Number(wallet.total_earned) + priceInr;
-  await supabase.from("customer_wallets").update({
-    balance_inr: newBal, total_earned: newEarned, updated_at: new Date().toISOString(),
-  }).eq("telegram_id", chatId);
-
-  await setSellState(supabase, chatId, {
-    state: "idle", country_code: null, service: null, phone_number: null, phone_code_hash: null, mtproto_session: null,
-  });
+  if (creditError || !credited) throw new Error("Account submission could not be credited; please retry");
+  priceInr = Number(credited.price_inr);
+  const newBal = Number(credited.new_balance);
 
   await sendMsg(botToken, chatId,
     `✅ *ACCOUNT SOLD SUCCESSFULLY!*\n━━━━━━━━━━━━━━━\n\n` +
@@ -417,7 +404,7 @@ async function finalizeSubmission(supabase: any, botToken: string, chatId: strin
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         chat_id: ADMIN_CHAT_ID,
-        text: `📥 *NEW ACCOUNT SUBMISSION*\n\n📱 \`${st.phone_number}\`\n🌍 ${st.country_code} / ${st.service}\n👤 @${username || "—"} (\`${chatId}\`)\n💰 ${SYMBOL}${priceInr}\n\nUse /submissions to manage.`,
+        text: `📥 *NEW ACCOUNT SUBMISSION*\n\n📱 \`${st.phone_number}\`\n🌍 ${st.country_code} / ${st.service}\n👤 @${escapeTelegram(username || "—")} (\`${chatId}\`)\n💰 ${SYMBOL}${priceInr}\n\nUse /submissions to manage.`,
         parse_mode: "Markdown",
       }),
     });
@@ -536,7 +523,7 @@ async function handleTopupProof(supabase: any, botToken: string, chatId: string,
   const sym = currency === "INR" ? SYMBOL : "$";
   await sendMsg(botToken, chatId,
     `✅ *Top-up Submitted!*\n━━━━━━━━━━━━━━━\n\n` +
-    `🆔 \`${rq.id.slice(0, 8)}\`\n💰 *${sym}${amount.toFixed(2)} ${currency}*\n💳 ${method.toUpperCase()}\n🔖 \`${proof}\`\n\n` +
+    `🆔 \`${rq.id.slice(0, 8)}\`\n💰 *${sym}${amount.toFixed(2)} ${currency}*\n💳 ${method.toUpperCase()}\n🔖 ${escapeTelegram(proof)}\n\n` +
     `⏱️ Admin will verify within 24h.\nYou'll be notified once approved.`,
     { inline_keyboard: [[{ text: "💵 Wallet", callback_data: "wallet" }, { text: "🏠 Menu", callback_data: "home" }]] });
 
@@ -547,7 +534,7 @@ async function handleTopupProof(supabase: any, botToken: string, chatId: string,
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         chat_id: ADMIN_CHAT_ID,
-        text: `💰 *NEW WALLET TOP-UP*\n\n🆔 \`${rq.id}\`\n👤 @${username || "—"} (\`${chatId}\`)\n💵 ${sym}${amount.toFixed(2)} ${currency}\n💳 ${method.toUpperCase()}\n🔖 \`${proof}\``,
+        text: `💰 *NEW WALLET TOP-UP*\n\n🆔 \`${rq.id}\`\n👤 @${escapeTelegram(username || "—")} (\`${chatId}\`)\n💵 ${sym}${amount.toFixed(2)} ${currency}\n💳 ${method.toUpperCase()}\n🔖 ${escapeTelegram(proof)}`,
         parse_mode: "Markdown",
         reply_markup: JSON.stringify({ inline_keyboard: [[
           { text: "✅ Approve", callback_data: `topup_approve_${rq.id}` },
@@ -626,24 +613,18 @@ async function handlePayoutAddress(supabase: any, botToken: string, chatId: stri
     return true;
   }
 
-  // Hold the funds: deduct now, return on rejection
-  await supabase.from("customer_wallets").update({
-    balance_inr: Number(wallet.balance_inr) - amount,
-    updated_at: new Date().toISOString(),
-  }).eq("telegram_id", chatId);
-
-  const { data: req } = await supabase.from("withdrawal_requests").insert({
-    telegram_id: chatId, amount_inr: amount, method, payout_address: addr, status: "pending",
-  }).select().single();
-
-  await setSellState(supabase, chatId, { state: "idle", phone_number: null, withdrawal_method: null });
+  const { data: req, error: holdError } = await supabase.rpc("request_seller_withdrawal", { _chat_id: chatId, _amount: amount, _method: method, _address: addr });
+  if (holdError || !req) {
+    await sendMsg(botToken, chatId, "❌ Withdrawal could not be reserved. Please retry.");
+    return true;
+  }
 
   await sendMsg(botToken, chatId,
     `✅ *Withdrawal Requested!*\n━━━━━━━━━━━━━━━\n\n` +
     `🆔 Request: \`${req.id.slice(0, 8)}\`\n` +
     `💰 Amount: *${SYMBOL}${amount.toFixed(2)}*\n` +
     `💳 Method: ${method.toUpperCase()}\n` +
-    `📍 To: \`${addr}\`\n\n` +
+    `📍 To: ${escapeTelegram(addr)}\n\n` +
     `⏱️ Admin will process within 24h.\nYou'll be notified once paid.`,
     { inline_keyboard: [[{ text: "💵 Wallet", callback_data: "wallet" }, { text: "🏠 Menu", callback_data: "home" }]] });
 
@@ -655,7 +636,7 @@ async function handlePayoutAddress(supabase: any, botToken: string, chatId: stri
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         chat_id: ADMIN_CHAT_ID,
-        text: `📤 *WITHDRAWAL REQUEST*\n\n🆔 \`${req.id}\`\n👤 \`${chatId}\`\n💰 ${SYMBOL}${amount.toFixed(2)}\n💳 ${method.toUpperCase()}\n📍 \`${addr}\`\n\nUse /withdrawals to manage.`,
+        text: `📤 *WITHDRAWAL REQUEST*\n\n🆔 \`${req.id}\`\n👤 \`${chatId}\`\n💰 ${SYMBOL}${amount.toFixed(2)}\n💳 ${method.toUpperCase()}\n📍 ${escapeTelegram(addr)}\n\nUse /withdrawals to manage.`,
         parse_mode: "Markdown",
         reply_markup: JSON.stringify({ inline_keyboard: [[
           { text: "✅ Mark Paid", callback_data: `wd_paid_${req.id}` },

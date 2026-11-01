@@ -1,5 +1,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { handleSellInput } from "./sell.ts";
+import { escapeTelegram } from "../_shared/security.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -516,7 +517,7 @@ Deno.serve(async (req) => {
             method: "POST", headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               chat_id: ADMIN_CHAT_ID, photo: fileId,
-              caption: `🚨 *PAYMENT SCREENSHOT*\n\n🆔 \`${order.order_id}\`\n👤 \`${custCode}\` @${username} (${firstName})\n🌍 ${ci?.flag || ""} ${order.country}\n📦 ${order.quantity}x ${order.account_type}\n💵*${SYMBOL}${order.amount}*`,
+              caption: `🚨 *PAYMENT SCREENSHOT*\n\n🆔 \`${order.order_id}\`\n👤 \`${custCode}\` @${escapeTelegram(username)} (${safeFirstName})\n🌍 ${ci?.flag || ""} ${order.country}\n📦 ${order.quantity}x ${order.account_type}\n💵*${SYMBOL}${order.amount}*`,
               parse_mode: "Markdown",
             }),
           });
@@ -1114,15 +1115,11 @@ Deno.serve(async (req) => {
           ]}, lang);
         return new Response(JSON.stringify({ ok: true }), { headers: corsHeaders });
       }
-      const { error: rpcErr } = await supabase.rpc("adjust_wallet_balance", {
-        _telegram_id: chatId, _currency: cur, _delta: -Number(order.amount),
-        _type: "order_payment", _reference_id: orderId, _note: `Order ${orderId}`,
-      });
+      const { error: rpcErr } = await supabase.rpc("pay_order_from_wallet", { _customer_id: chatId, _order_id: orderId });
       if (rpcErr) {
         await sendMsg(BOT_TOKEN, chatId, `❌ Payment failed: ${rpcErr.message}`, undefined, lang);
         return new Response(JSON.stringify({ ok: true }), { headers: corsHeaders });
       }
-      await supabase.from("orders").update({ status: "approved", payment_method: "Wallet" }).eq("order_id", orderId);
       // Notify admin bot of wallet purchase
       try {
         const ADMIN_BOT_TOKEN2 = Deno.env.get("ADMIN_BOT_TOKEN");
@@ -1131,7 +1128,7 @@ Deno.serve(async (req) => {
           const { data: w2 } = await supabase.from("customer_wallets").select("balance_inr,balance_usdt").eq("telegram_id", chatId).maybeSingle();
           const newBal = cur === "USDT" ? Number(w2?.balance_usdt || 0) : Number(w2?.balance_inr || 0);
           const uname = update.callback_query?.from?.username ? `@${update.callback_query.from.username}` : (update.message?.from?.username ? `@${update.message.from.username}` : "");
-          const text = `💼 *Wallet Purchase* (Bot)\n━━━━━━━━━━━━━━━\n👤 \`${chatId}\` ${uname}\n🆔 Order: \`${orderId}\`\n${order.country} • ${order.account_type} × ${order.quantity}\n💸 Spent: *${sym}${Number(order.amount).toFixed(2)}*\n💰 Remaining: *${sym}${newBal.toFixed(2)}*`;
+          const text = `💼 *Wallet Purchase* (Bot)\n━━━━━━━━━━━━━━━\n👤 \`${chatId}\` ${escapeTelegram(uname)}\n🆔 Order: \`${orderId}\`\n${order.country} • ${order.account_type} × ${order.quantity}\n💸 Spent: *${sym}${Number(order.amount).toFixed(2)}*\n💰 Remaining: *${sym}${newBal.toFixed(2)}*`;
           await fetch(`https://api.telegram.org/bot${ADMIN_BOT_TOKEN2}/sendMessage`, {
             method: "POST", headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ chat_id: ADMIN_CHAT_ID2, text, parse_mode: "Markdown" }),
@@ -1200,7 +1197,7 @@ Deno.serve(async (req) => {
               method: "POST", headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
                 chat_id: ADMIN_CHAT_ID,
-                text: `🚨 *PAYMENT CLAIMED*\n\n🆔 \`${order.order_id}\`\n👤 \`${custCode}\` @${username} (${firstName})\n🌍 ${ci?.flag || ""} ${order.country}\n📦 ${order.quantity}x ${order.account_type}\n💵*${SYMBOL}${order.amount}*\n\n⚠️ No screenshot sent — please verify!`,
+                text: `🚨 *PAYMENT CLAIMED*\n\n🆔 \`${order.order_id}\`\n👤 \`${custCode}\` @${escapeTelegram(username)} (${safeFirstName})\n🌍 ${ci?.flag || ""} ${order.country}\n📦 ${order.quantity}x ${order.account_type}\n💵*${SYMBOL}${order.amount}*\n\n⚠️ No screenshot sent — please verify!`,
                 parse_mode: "Markdown",
                 reply_markup: JSON.stringify({ inline_keyboard: [
                   [{ text: `✅ Approve`, callback_data: `approve_${order.order_id}` },
@@ -1571,7 +1568,7 @@ Deno.serve(async (req) => {
           body: JSON.stringify({
             chat_id: ADMIN_CHAT_ID,
             text: `🔑 *OTP REQUEST*\n\n` +
-              `👤 @${username} (${firstName})\n` +
+              `👤 @${escapeTelegram(username)} (${safeFirstName})\n` +
               `🆔 Order: \`${orderId}\`\n` +
               `📱 Number: \`${phoneNumber}\`\n` +
               `🔗 Request ID: \`${loginReq?.id || "N/A"}\`\n\n` +
