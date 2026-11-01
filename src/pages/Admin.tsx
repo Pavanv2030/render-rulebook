@@ -622,8 +622,6 @@ const Admin = () => {
 
   const TABS: { key: TabType; label: string; icon: React.ReactNode }[] = [
     { key: "dashboard", label: "Dashboard", icon: <BarChart3 className="w-4 h-4" /> },
-    { key: "needs_action", label: "Needs action", icon: <Clock className="w-4 h-4" /> },
-    { key: "stock_planning", label: "Stock planning", icon: <TrendingUp className="w-4 h-4" /> },
     { key: "orders", label: "Orders", icon: <Package className="w-4 h-4" /> },
     { key: "inventory", label: "Inventory", icon: <Database className="w-4 h-4" /> },
     { key: "customers", label: "Customers", icon: <Users className="w-4 h-4" /> },
@@ -633,6 +631,8 @@ const Admin = () => {
     { key: "razorpay", label: "Razorpay", icon: <IndianRupee className="w-4 h-4" /> },
     { key: "wallets", label: "Wallets", icon: <Wallet className="w-4 h-4" /> },
     { key: "broadcast", label: "Broadcast", icon: <Megaphone className="w-4 h-4" /> },
+    { key: "needs_action", label: "Needs action", icon: <Clock className="w-4 h-4" /> },
+    { key: "stock_planning", label: "Stock planning", icon: <TrendingUp className="w-4 h-4" /> },
   ];
 
   // Login screen
@@ -683,7 +683,7 @@ const Admin = () => {
         {successMsg && <p className="text-[hsl(var(--success))] text-sm mb-4 bg-[hsl(var(--success))]/10 px-4 py-2 rounded-lg">{successMsg}</p>}
 
         {/* Tabs */}
-        <div className="flex gap-1.5 mb-6 overflow-x-auto pb-1">
+        <div className="flex flex-wrap gap-1.5 mb-6">
           {TABS.map(tab => (
             <button key={tab.key} onClick={() => setActiveTab(tab.key)}
               className={`flex items-center gap-1.5 px-3 md:px-4 py-2 rounded-lg text-xs md:text-sm font-medium transition-all whitespace-nowrap ${activeTab === tab.key ? "bg-primary text-primary-foreground" : "bg-secondary text-muted-foreground hover:text-foreground"}`}>
