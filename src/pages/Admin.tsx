@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { createInventoryZip, saveInventoryZip } from "@/lib/inventory-zip";
 import RazorpayPayments from "@/components/RazorpayPayments";
 import AdminPagination from "@/components/AdminPagination";
+import { StockPlanning, NeedsAction, CustomerOverview } from "@/components/AdminOperations";
 
 const AdminHelmet = () => (
   <Helmet>
@@ -64,7 +65,7 @@ interface CryptoWallet { id: string; coin_name: string; coin_symbol: string; net
 
 interface UpiWallet { id: string; upi_id: string; display_name: string; qr_image_path: string; is_active: boolean; created_at: string; updated_at: string; }
 
-type TabType = "dashboard" | "orders" | "inventory" | "customers" | "pricing" | "crypto" | "upi" | "wallets" | "broadcast" | "razorpay";
+type TabType = "stock_planning" | "needs_action" | "dashboard" | "orders" | "inventory" | "customers" | "pricing" | "crypto" | "upi" | "wallets" | "broadcast" | "razorpay";
 
 interface TopupRow { id: string; telegram_id: string; username: string | null; amount: number; currency: string; payment_method: string; proof_text: string | null; source: string; status: string; created_at: string; admin_notes: string | null; }
 interface WalletTx { id: string; telegram_id: string; currency: string; amount: number; type: string; note: string | null; created_at: string; }
@@ -77,6 +78,8 @@ const Admin = () => {
   const [audience, setAudience] = useState<number | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [razorpayRefresh, setRazorpayRefresh] = useState(0);
+  const [operationsRefresh, setOperationsRefresh] = useState(0);
+  const [overviewId, setOverviewId] = useState<string | null>(null);
   const [password, setPassword] = useState("");
   const [adminKey, setAdminKey] = useState(() => localStorage.getItem("admin_key") || "");
   const [isAuth, setIsAuth] = useState(false);
@@ -590,6 +593,7 @@ const Admin = () => {
   const refreshActiveView = async () => {
     setRefreshing(true); setError("");
     try {
+      if (overviewId || ["stock_planning", "needs_action"].includes(activeTab)) setOperationsRefresh(n => n + 1);
       if (activeTab === "dashboard") await fetchDashboard();
       if (activeTab === "orders") await fetchOrders();
       if (activeTab === "inventory") await Promise.all([fetchInventoryList(), fetchInventory(), fetchPricing()]);
@@ -606,6 +610,8 @@ const Admin = () => {
 
   const TABS: { key: TabType; label: string; icon: React.ReactNode }[] = [
     { key: "dashboard", label: "Dashboard", icon: <BarChart3 className="w-4 h-4" /> },
+    { key: "needs_action", label: "Needs action", icon: <Clock className="w-4 h-4" /> },
+    { key: "stock_planning", label: "Stock planning", icon: <TrendingUp className="w-4 h-4" /> },
     { key: "orders", label: "Orders", icon: <Package className="w-4 h-4" /> },
     { key: "inventory", label: "Inventory", icon: <Database className="w-4 h-4" /> },
     { key: "customers", label: "Customers", icon: <Users className="w-4 h-4" /> },
@@ -674,6 +680,9 @@ const Admin = () => {
           ))}
         </div>
 
+        {overviewId && <CustomerOverview key={overviewId} customerId={overviewId} onClose={() => setOverviewId(null)} apiFetch={apiFetch} baseUrl={baseUrl} refreshSignal={operationsRefresh} />}
+        {activeTab === "stock_planning" && <StockPlanning apiFetch={apiFetch} baseUrl={baseUrl} refreshSignal={operationsRefresh} onInventory={(country, type) => { setInvFilterCountry(country); setInvFilterType(type); changePage("inventory", 1); setActiveTab("inventory"); }} />}
+        {activeTab === "needs_action" && <NeedsAction apiFetch={apiFetch} baseUrl={baseUrl} refreshSignal={operationsRefresh} onCustomer={setOverviewId} onRelated={(kind, provider) => { if (kind === "orders") { setStatusFilter("approved"); changePage("orders", 1); setActiveTab("orders"); } else if (kind === "topups") setActiveTab("wallets"); else setActiveTab("razorpay"); }} />}
         {activeTab === "razorpay" && <RazorpayPayments refreshSignal={razorpayRefresh} apiFetch={apiFetch} baseUrl={baseUrl} />}
         {/* ==================== DASHBOARD TAB ==================== */}
         {activeTab === "dashboard" && dashboard && (
@@ -1069,7 +1078,7 @@ const Admin = () => {
                             <tr key={c.id} className={`border-b border-border/50 hover:bg-secondary/30 ${c.is_blocked ? "opacity-60 bg-destructive/5" : ""}`}>
                               <td className="px-4 py-3 text-primary">@{c.username || "—"}</td>
                               <td className="px-4 py-3">{c.first_name || "—"}</td>
-                              <td className="px-4 py-3 font-mono text-xs text-muted-foreground">{c.telegram_id}</td>
+                              <td className="px-4 py-3 font-mono text-xs text-muted-foreground"><Button variant="link" size="sm" onClick={() => setOverviewId(c.telegram_id)}>{c.telegram_id}</Button></td>
                               <td className="px-4 py-3">{stats.total_orders}</td>
                               <td className="px-4 py-3">{stats.total_accounts || 0}</td>
                               <td className="px-4 py-3 font-medium">₹{stats.total_spent.toLocaleString()}</td>
@@ -1081,8 +1090,8 @@ const Admin = () => {
                               <td className="px-4 py-3 text-xs text-muted-foreground">{new Date(c.created_at).toLocaleDateString()}</td>
                               <td className="px-4 py-3">
                                 <div className="flex items-center gap-1.5">
-                                  <button onClick={() => viewCustomerOrders(c.telegram_id)}
-                                    className="flex items-center gap-1 px-2 py-1 rounded-lg bg-primary/20 text-primary hover:bg-primary/30 text-xs" title="View Orders">
+                                  <button onClick={() => setOverviewId(c.telegram_id)}
+                                    className="flex items-center gap-1 px-2 py-1 rounded-lg bg-primary/20 text-primary hover:bg-primary/30 text-xs" title="Complete customer view" aria-label={`View customer ${c.telegram_id}`}>
                                     <Eye className="w-3 h-3" />
                                   </button>
                                   <button onClick={() => { setSendingMsgTo(sendingMsgTo === c.telegram_id ? null : c.telegram_id); setCustomerMsg(""); }}
