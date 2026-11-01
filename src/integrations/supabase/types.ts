@@ -422,13 +422,52 @@ export type Database = {
         }
         Relationships: []
       }
+      razorpay_payment_events: {
+        Row: {
+          created_at: string
+          event_type: string
+          id: string
+          message: string | null
+          outcome: string
+          payment_id: string | null
+          provider_id: string | null
+          reference_id: string | null
+          source: string
+        }
+        Insert: {
+          created_at?: string
+          event_type: string
+          id?: string
+          message?: string | null
+          outcome?: string
+          payment_id?: string | null
+          provider_id?: string | null
+          reference_id?: string | null
+          source?: string
+        }
+        Update: {
+          created_at?: string
+          event_type?: string
+          id?: string
+          message?: string | null
+          outcome?: string
+          payment_id?: string | null
+          provider_id?: string | null
+          reference_id?: string | null
+          source?: string
+        }
+        Relationships: []
+      }
       razorpay_payments: {
         Row: {
           amount: number
           chat_id: string
           created_at: string
           currency: string
+          expires_at: string | null
+          last_checked_at: string | null
           paid_at: string | null
+          provider_status: string | null
           purpose: string
           razorpay_order_id: string
           razorpay_payment_id: string | null
@@ -441,7 +480,10 @@ export type Database = {
           chat_id: string
           created_at?: string
           currency?: string
+          expires_at?: string | null
+          last_checked_at?: string | null
           paid_at?: string | null
+          provider_status?: string | null
           purpose: string
           razorpay_order_id: string
           razorpay_payment_id?: string | null
@@ -454,7 +496,10 @@ export type Database = {
           chat_id?: string
           created_at?: string
           currency?: string
+          expires_at?: string | null
+          last_checked_at?: string | null
           paid_at?: string | null
+          provider_status?: string | null
           purpose?: string
           razorpay_order_id?: string
           razorpay_payment_id?: string | null
@@ -823,6 +868,17 @@ export type Database = {
           available: number
           country: string
         }[]
+      }
+      get_razorpay_admin_report: {
+        Args: {
+          _from?: string
+          _page?: number
+          _purpose?: string
+          _search?: string
+          _status?: string
+          _to?: string
+        }
+        Returns: Json
       }
     }
     Enums: {
