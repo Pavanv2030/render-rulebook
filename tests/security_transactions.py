@@ -83,6 +83,25 @@ class TransactionSafety(unittest.TestCase):
         self.assertEqual(sorted(r.stdout.strip() for r in results),['false','true'])
         self.assertEqual(self.sql("SELECT count(*) FROM account_inventory WHERE status='available'").stdout.strip(),"1")
 
+    def test_insufficient_stock_reserves_nothing(self):
+        self.sql("INSERT INTO orders(order_id,status,quantity,country,account_type) VALUES('ORDA','approved',2,'IN','Regular'); INSERT INTO account_inventory(status,country,account_type) VALUES('available','IN','regular')")
+        self.assertEqual(self.sql("SELECT reserve_order_inventory('ORDA',gen_random_uuid())->>'error'").stdout.strip(),"insufficient_stock")
+        self.assertEqual(self.sql("SELECT count(*) FROM account_inventory WHERE status='available'").stdout.strip(),"1")
+        self.assertEqual(self.sql("SELECT count(*) FROM orders WHERE delivery_claim IS NOT NULL").stdout.strip(),"0")
+
+    def test_wrong_claim_and_ambiguous_send_cannot_release_stock(self):
+        self.sql("INSERT INTO orders(order_id,status,quantity,country,account_type) VALUES('ORDA','approved',1,'IN','Regular'); INSERT INTO account_inventory(status,country,account_type) VALUES('available','IN','regular')")
+        claim="00000000-0000-4000-8000-000000000001"
+        self.sql(f"SELECT reserve_order_inventory('ORDA','{claim}')")
+        self.assertEqual(self.sql("SELECT release_prepared_inventory('ORDA',gen_random_uuid())").stdout.strip(),"f")
+        self.sql("UPDATE orders SET delivery_state='sending'")
+        self.assertEqual(self.sql(f"SELECT release_prepared_inventory('ORDA','{claim}')").stdout.strip(),"f")
+        self.assertEqual(self.sql("SELECT count(*) FROM account_inventory WHERE status='allocated'").stdout.strip(),"1")
+
+    def test_public_roles_cannot_process_wallet_or_stock(self):
+        self.assertNotEqual(self.sql("SET ROLE anon; SELECT pay_order_from_wallet('ORDA','buyer')",True).returncode,0)
+        self.assertNotEqual(self.sql("SET ROLE authenticated; SELECT reserve_order_inventory('ORDA',gen_random_uuid())",True).returncode,0)
+
     def test_seller_credit_is_once_and_ledger_backed(self):
         self.sql("INSERT INTO sell_sessions(chat_id,state,phone_number,country_code,service) VALUES('seller','awaiting_code','+12345678','IN','telegram'); INSERT INTO sell_pricing VALUES('IN','telegram',true,50,1)")
         results=self.parallel("SELECT credit_seller_submission('seller','user','+12345678','IN','telegram','enc:v1:test')")
