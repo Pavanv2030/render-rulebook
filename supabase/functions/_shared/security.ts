@@ -1,4 +1,8 @@
 const encoder = new TextEncoder();
+export function edgeSecret(name: string): string {
+  const runtime = globalThis as typeof globalThis & { Deno?: { env: { get: (key: string) => string | undefined } } };
+  return runtime.Deno?.env.get(name) || "";
+}
 export const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 export const MAX_CHAT_LENGTH = 2000;
 export function validChatMessage(value: unknown): value is string {
@@ -10,7 +14,7 @@ export function escapeTelegram(value: unknown): string {
 export function encode64(bytes: Uint8Array): string {
   return btoa(Array.from(bytes, b => String.fromCharCode(b)).join(""));
 }
-export function decode64(text: string): Uint8Array {
+export function decode64(text: string): Uint8Array<ArrayBuffer> {
   return Uint8Array.from(atob(text), c => c.charCodeAt(0));
 }
 export async function timingSafeEqual(a: string, b: string): Promise<boolean> {

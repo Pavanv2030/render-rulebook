@@ -1,17 +1,17 @@
-import { encode64, decode64 } from "./security.ts";
+import { encode64, decode64, edgeSecret } from "./security.ts";
 const encoder = new TextEncoder();
 async function encryptionKey(secret: string) {
   if (!secret) throw new Error("Session encryption unavailable");
   const material = await crypto.subtle.digest("SHA-256", encoder.encode(secret));
   return crypto.subtle.importKey("raw", material, "AES-GCM", false, ["encrypt", "decrypt"]);
 }
-export async function encryptSession(value: string, context: string, secret = Deno.env.get("SESSION_ENCRYPTION_KEY") || ""): Promise<string> {
+export async function encryptSession(value: string, context: string, secret = edgeSecret("SESSION_ENCRYPTION_KEY")): Promise<string> {
   if (!value) return value;
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: encoder.encode(context) }, await encryptionKey(secret), encoder.encode(value));
   return `enc:v1:${encode64(iv)}:${encode64(new Uint8Array(ciphertext))}`;
 }
-export async function decryptSession(value: string, context: string, secret = Deno.env.get("SESSION_ENCRYPTION_KEY") || ""): Promise<string> {
+export async function decryptSession(value: string, context: string, secret = edgeSecret("SESSION_ENCRYPTION_KEY")): Promise<string> {
   if (!value || !value.startsWith("enc:")) return value;
   try {
     const [prefix, version, ivText, ciphertext, extra] = value.split(":");

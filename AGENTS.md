@@ -9,3 +9,8 @@
 - Keep customer history, messaging, blocking, and wallet/top-up tools available in both admin pages through the existing server-authenticated admin API.
 - Stock planning and action-queue calculations are shared server-side and read-only; coverage uses delivery-dated demand less current backlog, never implied automatic fulfillment.
 - Customer overview notes and stock thresholds are private service-role tables behind admin authentication; customer histories use explicit IDs, and support sessions must not be inferred as customer identities.
+- Wallet purchases and seller credit/hold/reversal operations use service-only transactional functions with locked order/session records, so partial failures roll back and concurrent requests cannot double-process.
+- Inventory delivery reserves rows with SKIP LOCKED and a durable order claim; never release or automatically resend stock after an ambiguous Telegram send, because acceptance may have succeeded.
+- Admin browser login exchanges the existing password for a one-hour origin-bound signed token held only in memory; shared server verification also protects uploads and exact service-role delivery calls.
+- Encrypt Telegram submission and seller-state sessions with server-secret AES-GCM; only authorized server exports decrypt them, and legacy conversion uses compare-and-swap writes.
+- Support chat requires a server-issued signed session token and bounded validated messages, because a known conversation UUID alone is not authorization.
