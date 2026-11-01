@@ -38,7 +38,7 @@
     .btn:disabled { opacity: 0.5; cursor: not-allowed; }
     .btn-sm { padding: 0.375rem 0.625rem; font-size: 0.75rem; }
 
-    .tabs { display: flex; gap: 0.375rem; margin-bottom: 1.5rem; overflow-x: auto; padding-bottom: 0.25rem; }
+    .tabs { display: flex; flex-wrap: wrap; gap: 0.375rem; margin-bottom: 1.5rem; }
     .tab { padding: 0.5rem 1rem; border-radius: var(--radius); font-size: 0.8125rem; font-weight: 500; border: none; color: var(--muted); background: var(--secondary); white-space: nowrap; transition: all 0.2s; }
     .tab.active { background: var(--primary); color: var(--primary-fg); }
     .tab:hover:not(.active) { color: var(--fg); }
@@ -141,8 +141,6 @@
 
   <div class="tabs" id="tabsContainer">
     <button class="tab active" data-tab="dashboard">📊 Dashboard</button>
-    <button class="tab" data-tab="needs_action">⚠ Needs action</button>
-    <button class="tab" data-tab="stock_planning">📈 Stock planning</button>
     <button class="tab" data-tab="orders">📦 Orders</button>
     <button class="tab" data-tab="inventory">🗄️ Inventory</button>
     <button class="tab" data-tab="customers">👥 Customers</button>
@@ -152,6 +150,8 @@
     <button class="tab" data-tab="autopay">⚡ Auto-Pay Log</button>
     <button class="tab" data-tab="wallets">💼 Wallets</button>
     <button class="tab" data-tab="broadcast">📢 Broadcast</button>
+    <button class="tab" data-tab="needs_action">⚠ Needs action</button>
+    <button class="tab" data-tab="stock_planning">📈 Stock planning</button>
   </div>
 
   <div id="tab-stock_planning" class="tab-content hidden"><h2>Stock planning</h2><div id="stockSummary" class="ops-summary"></div><div class="ops-inline"><input class="input" aria-label="Search stock" placeholder="Country or type" oninput="stockSearch=this.value;renderStockPlan()"><select class="input" aria-label="Stock demand period" onchange="stockDays=Number(this.value);fetchStockPlan()"><option value="7">Last 7 days</option><option value="30">Last 30 days</option></select><label><input type="checkbox" onchange="stockLow=this.checked;renderStockPlan()"> Low stock / shortages</label><button class="btn btn-secondary" onclick="fetchStockPlan()">↻ Refresh</button></div><div id="stockPlanList"></div><p class="input-label">Coverage estimate uses delivered quantities and delivery dates; available stock is reduced by the current payment-review and approved backlog.</p></div>
