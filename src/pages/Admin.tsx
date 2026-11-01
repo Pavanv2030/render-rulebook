@@ -555,7 +555,7 @@ const Admin = () => {
     { key: "pricing", label: "Pricing", icon: <DollarSign className="w-4 h-4" /> },
     { key: "crypto", label: "Crypto", icon: <Wallet className="w-4 h-4" /> },
     { key: "upi", label: "UPI", icon: <IndianRupee className="w-4 h-4" /> },
-    { key: "razorpay", label: "Razorpay", icon: <HistoryPaymentIcon /> },
+    { key: "razorpay", label: "Razorpay", icon: <IndianRupee className="w-4 h-4" /> },
     { key: "wallets", label: "Wallets", icon: <Wallet className="w-4 h-4" /> },
     { key: "broadcast", label: "Broadcast", icon: <Megaphone className="w-4 h-4" /> },
   ];
