@@ -1,9 +1,10 @@
-// @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
+import { webcrypto } from "node:crypto";
 import { issueToken, verifyToken, timingSafeEqual, validChatMessage, UUID_PATTERN } from "../../supabase/functions/_shared/security";
 import { encryptSession, decryptSession } from "../../supabase/functions/_shared/session-crypto";
 import { adminCors, authenticatedAdmin, adminLogin } from "../../supabase/functions/_shared/admin-auth";
 const secret = "test-only-signing-secret-not-a-production-credential";
+vi.stubGlobal("crypto", webcrypto);
 vi.stubGlobal("Deno", { env: { get: (name: string) => ({ ADMIN_PASSWORD: "test-only-password", ADMIN_SESSION_SECRET: secret, SUPABASE_SERVICE_ROLE_KEY: "test-only-service" } as Record<string,string>)[name] } });
 describe("security boundaries", () => {
   it("admin sessions expire after one hour", async () => {

@@ -17,8 +17,8 @@ it("canceling a top-up rejection submits no rejection or balance change", async 
   }));
   vi.spyOn(window, "prompt").mockReturnValue(null);
   render(<HelmetProvider><Admin /></HelmetProvider>);
-  fireEvent.change(screen.getByPlaceholderText("Admin password"), { target: { value: "test-only" } });
-  fireEvent.submit(screen.getByPlaceholderText("Admin password").closest("form") as HTMLFormElement);
+  fireEvent.change(screen.getByPlaceholderText("Enter admin password"), { target: { value: "test-only" } });
+  fireEvent.submit(screen.getByPlaceholderText("Enter admin password").closest("form") as HTMLFormElement);
   fireEvent.click(await screen.findByRole("button", { name: /^Wallets$/ }));
   fireEvent.click(await screen.findByRole("button", { name: /^Reject$/ }));
   await waitFor(() => expect(window.prompt).toHaveBeenCalledTimes(1));
