@@ -682,7 +682,7 @@ const Admin = () => {
 
         {overviewId && <CustomerOverview key={overviewId} customerId={overviewId} onClose={() => setOverviewId(null)} apiFetch={apiFetch} baseUrl={baseUrl} refreshSignal={operationsRefresh} />}
         {activeTab === "stock_planning" && <StockPlanning apiFetch={apiFetch} baseUrl={baseUrl} refreshSignal={operationsRefresh} onInventory={(country, type) => { setInvFilterCountry(country); setInvFilterType(type); changePage("inventory", 1); setActiveTab("inventory"); }} />}
-        {activeTab === "needs_action" && <NeedsAction apiFetch={apiFetch} baseUrl={baseUrl} refreshSignal={operationsRefresh} onCustomer={setOverviewId} onRelated={(kind, provider) => { if (kind === "orders") { setStatusFilter("approved"); changePage("orders", 1); setActiveTab("orders"); } else if (kind === "topups") setActiveTab("wallets"); else setActiveTab("razorpay"); }} />}
+        {activeTab === "needs_action" && <NeedsAction apiFetch={apiFetch} baseUrl={baseUrl} refreshSignal={operationsRefresh} onCustomer={setOverviewId} onRelated={(kind) => { if (kind === "orders") { setStatusFilter("all"); changePage("orders", 1); setActiveTab("orders"); } else if (kind === "topups") setActiveTab("wallets"); else setActiveTab("razorpay"); }} />}
         {activeTab === "razorpay" && <RazorpayPayments refreshSignal={razorpayRefresh} apiFetch={apiFetch} baseUrl={baseUrl} />}
         {/* ==================== DASHBOARD TAB ==================== */}
         {activeTab === "dashboard" && dashboard && (

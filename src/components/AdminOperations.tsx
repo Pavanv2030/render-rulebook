@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, Eye, RefreshCw, Save, Send, X, Ban } from "lucide-react";
+import { Eye, RefreshCw, Save, Send, Ban } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import AdminPagination from "./AdminPagination";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -8,7 +8,7 @@ type Api = { apiFetch: (url: string, options?: RequestInit) => Promise<any>; bas
 const field = "bg-background border border-input rounded-md px-3 py-2 text-sm min-w-0";
 const time = (value: string) => value ? new Date(value).toLocaleString() : "—";
 const money = (amount: number | null, currency = "INR") => amount === null ? "—" : `${currency === "INR" ? "₹" : "$"}${Number(amount).toFixed(2)}`;
-const label = (value: string) => value.replaceAll("_", " ");
+const label = (value: string) => value.replace(/_/g, " ");
 const age = (value: string) => { const hours = Math.max(0, Math.floor((Date.now() - Date.parse(value)) / 3600000)); return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d ${hours % 24}h`; };
 
 function DataTable({ headings, rows }: { headings: string[]; rows: React.ReactNode[][] }) {
