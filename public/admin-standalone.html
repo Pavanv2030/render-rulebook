@@ -211,7 +211,7 @@
     <div class="card glass overflow-x">
       <div class="card-title">👥 All Customers</div>
       <input id="customerSearch" class="input" aria-label="Search customers" placeholder="Search username, name, ID" onchange="pages.customers=1;fetchCustomers()">
-      <dialog id="customerDetail" class="wallet-dialog"><button class="btn btn-secondary" onclick="document.getElementById('customerDetail').close()">Close</button><div id="customerDetailBody"></div></dialog>
+      
       <table>
         <thead><tr><th>Username</th><th>Name</th><th>Telegram ID</th><th>Orders</th><th>Delivered</th><th>Total Spent</th><th>Joined</th><th>Status</th><th>Actions</th></tr></thead>
         <tbody id="customersTableBody"></tbody>
@@ -340,6 +340,7 @@
   </div>
 </div>
 
+<dialog id="customerDetail" class="wallet-dialog"><button class="btn btn-secondary" onclick="document.getElementById('customerDetail').close()">Close</button><div id="customerDetailBody"></div></dialog>
 <script src="./jszip.min.js"></script>
 <script>
 // ===================== CONFIG =====================
