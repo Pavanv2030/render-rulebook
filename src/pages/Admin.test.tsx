@@ -18,8 +18,8 @@ it("canceling a top-up rejection submits no rejection or balance change", async 
   }));
   vi.spyOn(window, "prompt").mockReturnValue(null);
   render(<HelmetProvider><Admin /></HelmetProvider>);
-  fireEvent.click(await screen.findByRole("button", { name: "Wallets", exact: true }));
-  fireEvent.click(await screen.findByRole("button", { name: "Reject", exact: true }));
+  fireEvent.click(await screen.findByRole("button", { name: /^Wallets$/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /^Reject$/ }));
   await waitFor(() => expect(window.prompt).toHaveBeenCalledTimes(1));
   expect(submitted).toEqual(["list_topups"]);
 });
