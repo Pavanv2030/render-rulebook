@@ -36,6 +36,13 @@
       "when": 1793525464507,
       "tag": "0004_guard_delivery_release_and_seller_reversals",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1793525802862,
+      "tag": "0005_support_seller_ledger_types_and_safe_release",
+      "breakpoints": true
     }
   ]
 }
