@@ -50,6 +50,32 @@ Deno.serve(async (req) => {
 
   const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
 
+  const audit = async (outcome: string, message: string, matched?: any) => {
+    const { error } = await supabase.from("razorpay_payment_events").insert({
+      provider_id: matched?.razorpay_order_id || event.payload?.qr_code?.entity?.id || null,
+      payment_id: event.payload?.payment?.entity?.id || null,
+      reference_id: matched?.reference_id || null,
+      event_type: String(event.event || "unknown").slice(0, 100), source: "webhook", outcome, message,
+    });
+    if (error) console.error("Payment audit failed", error.message);
+  };
+
+  // Record unsuccessful attempts without marking a still-payable QR as failed.
+  if (event.event === "payment.failed") {
+    const failedPayment = event.payload?.payment?.entity;
+    const failedQr = event.payload?.qr_code?.entity?.id;
+    let matched: any = null;
+    if (failedQr) {
+      const { data } = await supabase.from("razorpay_payments").select("*").eq("razorpay_order_id", failedQr).maybeSingle();
+      matched = data;
+    } else if (failedPayment?.notes?.reference_id) {
+      const { data } = await supabase.from("razorpay_payments").select("*").eq("reference_id", failedPayment.notes.reference_id).order("created_at", { ascending: false }).limit(1).maybeSingle();
+      matched = data;
+    }
+    await audit(matched ? "failed_attempt" : "unmatched", "Razorpay reported a failed payment attempt.", matched);
+    return new Response(JSON.stringify({ ok: true }), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
+  }
+
   // Accept payment.captured, payment.authorized, qr_code.credited
   const payment = event.payload?.payment?.entity;
   const qrCode = event.payload?.qr_code?.entity;
@@ -97,6 +123,7 @@ Deno.serve(async (req) => {
   }
 
   if (!rp) {
+    await audit("unmatched", "No local payment request matched this event.");
     console.error("No razorpay_payments row for event", evtType, "qr.id=", qrCode?.id, "ref=", ourRef, "pay=", payment?.id);
     return new Response(JSON.stringify({ ok: true }), {
       headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -105,6 +132,7 @@ Deno.serve(async (req) => {
 
 
   if (rp.status === "paid") {
+    await audit("duplicate", "Already recorded as paid; no duplicate credit attempted.", rp);
     return new Response(JSON.stringify({ ok: true, already: true }), {
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
@@ -125,12 +153,14 @@ Deno.serve(async (req) => {
   if (purpose === "order") {
     const { data: ord } = await supabase.from("orders").select("amount").eq("order_id", rp.reference_id).maybeSingle();
     if (!ord) {
+      await audit("order_missing", "Linked order not found; payment was not processed.", rp);
       console.error("Order missing for payment", rp.reference_id);
       return new Response(JSON.stringify({ ok: true, skipped: "order_missing" }), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
     }
     requiredPaise = Math.max(requiredPaise, Math.round(Number(ord.amount) * 100));
   }
   if (!isFinite(amountPaise) || amountPaise < requiredPaise) {
+    await audit("amount_mismatch", "Payment does not cover the required amount.", rp);
     console.error("Underpaid payment", rp.razorpay_order_id, amountPaise, requiredPaise);
     return new Response(JSON.stringify({ ok: true, skipped: "amount_mismatch" }), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
   }
@@ -152,6 +182,7 @@ Deno.serve(async (req) => {
   }
 
   const amountInr = amountPaise / 100;
+  await audit("captured", "Payment confirmed; fulfillment follows separately.", rp);
 
 
   if (purpose === "order") {
@@ -167,7 +198,7 @@ Deno.serve(async (req) => {
       { inline_keyboard: [[{ text: "📊 Track Order", callback_data: "check_status" }]] });
 
     try {
-      await fetch(`${SUPABASE_URL}/functions/v1/auto-deliver`, {
+      const deliveryResponse = await fetch(`${SUPABASE_URL}/functions/v1/auto-deliver`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -176,7 +207,9 @@ Deno.serve(async (req) => {
         },
         body: JSON.stringify({ orderId: appOrderId }),
       });
-    } catch (e) { console.error("auto-deliver failed:", e); }
+      const result = await deliveryResponse.json().catch(() => ({}));
+      await audit(deliveryResponse.ok && result.success ? "delivered" : "delivery_unconfirmed", deliveryResponse.ok && result.success ? "Delivery completed." : "Delivery was not confirmed; review the linked order.", rp);
+    } catch (e) { await audit("delivery_error", "Delivery request failed; review the linked order.", rp); console.error("auto-deliver failed:", e); }
 
     if (ADMIN_BOT_TOKEN && ADMIN_CHAT_ID) {
       await tgSend(ADMIN_BOT_TOKEN, ADMIN_CHAT_ID,
@@ -194,8 +227,10 @@ Deno.serve(async (req) => {
     });
 
     if (rpcErr) {
+      await audit("credit_error", "Wallet credit failed after payment confirmation; review required.", rp);
       console.error("wallet credit failed:", rpcErr);
     } else {
+      await audit("credited", "Wallet credit completed.", rp);
 
       const { data: w } = await supabase.from("customer_wallets")
         .select("balance_inr").eq("telegram_id", telegramId).maybeSingle();
