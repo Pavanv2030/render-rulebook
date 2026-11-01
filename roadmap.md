@@ -1,6 +1,10 @@
-# Admin operations views
-- [x] Add authenticated stock planning with country/type thresholds, oldest stock, recent demand, and coverage.
-- [x] Add a complete customer view with orders, wallet activity, payments, top-ups, and private notes.
-- [x] Add a paginated Needs action queue with waiting time, reasons, stock shortages, and linked records.
-- [x] Add all three views to both admin panels without automatic credits or delivery retries.
-- [x] Test calculations and permissions, deploy the admin API, and verify the real admin flows.
+# Confirmed security repairs
+- [ ] Make wallet order payments atomic and idempotent.
+- [ ] Atomically reserve stock and protect repeated delivery.
+- [ ] Make seller credits and withdrawal holds atomic and ledger-backed.
+- [ ] Encrypt stored Telegram sessions and preserve exports.
+- [ ] Replace browser-stored admin password with expiring tokens and timing-safe checks.
+- [ ] Validate support requests and escape Telegram message input.
+- [ ] Repair repository hygiene and retire the historical order-reset migration.
+- [ ] Test and deploy repairs; verify safe flows without real financial mutations.
+- Request limits remain unchanged, as requested.
