@@ -179,6 +179,9 @@
         <select id="invFilterCountry" class="input" style="width:auto;font-size:0.75rem;padding:0.25rem 0.5rem;"></select>
         <select id="invFilterType" class="input" style="width:auto;font-size:0.75rem;padding:0.25rem 0.5rem;"><option value="all">All Types</option><option value="regular">Regular</option><option value="aged">Aged</option></select>
         <select id="invFilterStatus" class="input" style="width:auto;font-size:0.75rem;padding:0.25rem 0.5rem;"><option value="available">Available</option><option value="allocated">Allocated</option><option value="all">All</option></select>
+        <span id="invSelectionCount" class="hidden" aria-live="polite"></span>
+        <button class="btn btn-primary btn-sm hidden" id="downloadSelectedBtn" onclick="downloadSelectedInventory()">⬇️ Download as ZIP</button>
+        <button class="btn btn-secondary btn-sm hidden" id="saveZipBtn" onclick="saveReadyZip()">⬇️ Save ZIP</button>
         <button class="btn btn-danger btn-sm hidden" id="deleteSelectedBtn" onclick="deleteSelectedInventory()">🗑️ Delete Selected</button>
       </div>
       <div class="overflow-x overflow-y">
@@ -330,6 +333,7 @@ let dashboard = null, inventoryStats = null;
 let statusFilter = "all";
 let editingPricing = {};
 let selectedInvIds = new Set();
+let zipBusy = false, readyZip = null;
 
 // ===================== API =====================
 async function apiFetch(endpoint, options = {}) {
@@ -655,6 +659,12 @@ function renderInventoryOverview() {
 function renderInventoryList() {
   const delBtn = document.getElementById("deleteSelectedBtn");
   if (selectedInvIds.size > 0) { delBtn.classList.remove("hidden"); delBtn.textContent = `🗑️ Delete ${selectedInvIds.size} selected`; } else { delBtn.classList.add("hidden"); }
+  const zipBtn = document.getElementById("downloadSelectedBtn");
+  zipBtn.classList.toggle("hidden", selectedInvIds.size === 0);
+  zipBtn.disabled = zipBusy; delBtn.disabled = zipBusy;
+  const count = document.getElementById("invSelectionCount");
+  count.classList.toggle("hidden", selectedInvIds.size === 0);
+  count.textContent = `${selectedInvIds.size} selected`;
 
   document.getElementById("invTableBody").innerHTML = inventoryList.length === 0
     ? '<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:2rem;">No items found</td></tr>'
@@ -671,6 +681,47 @@ function renderInventoryList() {
 function toggleInvSelect(id, checked) {
   if (checked) selectedInvIds.add(id); else selectedInvIds.delete(id);
   renderInventoryList();
+}
+
+function saveReadyZip() {
+  if (!readyZip) return;
+  const url = URL.createObjectURL(readyZip.blob);
+  const link = document.createElement("a");
+  link.href = url; link.download = readyZip.filename;
+  document.body.appendChild(link); link.click(); link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
+async function downloadSelectedInventory() {
+  const files = inventoryList.filter(item => selectedInvIds.has(item.id));
+  if (!files.length || zipBusy) return;
+  zipBusy = true; readyZip = null;
+  document.getElementById("saveZipBtn").classList.add("hidden");
+  const button = document.getElementById("downloadSelectedBtn");
+  renderInventoryList();
+  try {
+    const zip = new JSZip(), names = new Set();
+    for (const [index, file] of files.entries()) {
+      button.textContent = `Preparing ${index}/${files.length}…`;
+      const result = await apiFetch(`${BASE_URL}/admin-api`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "get_download_url", filePath: file.file_path }) });
+      if (result.error || !result.url) throw new Error(result.error || "Could not access a selected file.");
+      const response = await fetch(result.url);
+      if (!response.ok) throw new Error(`Could not download ${file.file_name}. Please try again.`);
+      const bytes = await response.arrayBuffer();
+      if (!bytes.byteLength) throw new Error(`${file.file_name} is empty. ZIP download cancelled.`);
+      const base = file.file_name.split(/[\\/]/).pop() || "account.session";
+      let name = base, suffix = 2;
+      while (names.has(name)) name = `${base.replace(/\.session$/i, "")}_${suffix++}.session`;
+      names.add(name); zip.file(name, bytes);
+      button.textContent = `Preparing ${index + 1}/${files.length}…`;
+    }
+    const blob = await zip.generateAsync({ type: "blob", compression: "STORE" });
+    readyZip = { blob, filename: `sessions-${files.length}-${new Date().toISOString().slice(0,10)}.zip` };
+    document.getElementById("saveZipBtn").classList.remove("hidden");
+    if (!matchMedia("(pointer: coarse)").matches) saveReadyZip();
+    showSuccess(`ZIP ready: ${files.length} session files. Inventory unchanged.`);
+  } catch (e) { showError(e.message || "ZIP download failed. Please try again."); }
+  finally { zipBusy = false; button.textContent = "⬇️ Download as ZIP"; renderInventoryList(); }
 }
 
 async function deleteSelectedInventory() {
