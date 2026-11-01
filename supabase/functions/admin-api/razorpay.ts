@@ -17,6 +17,7 @@ export async function razorpayAdmin(req: Request, db: any, headers: Record<strin
     const parsed = filters.safeParse(Object.fromEntries(url.searchParams));
     if (!parsed.success) return json({ error: "Invalid payment filters" }, 400);
     const f = parsed.data;
+    if (f.from && f.to && new Date(f.from) >= new Date(f.to)) return json({ error: "Through date must not be earlier than From date" }, 400);
     const { data, error } = await db.rpc("get_razorpay_admin_report", { _status: f.rzp_status, _search: f.search, _from: f.from || null, _to: f.to || null, _page: f.page, _purpose: f.purpose });
     if (error) throw error;
     return json(data);
@@ -31,7 +32,7 @@ export async function razorpayAdmin(req: Request, db: any, headers: Record<strin
     return json({ events: data || [] });
   }
   if (req.method === "POST" && action === "razorpay_recheck") {
-    const parsed = z.object({ provider_id: z.string().regex(/^qr_[A-Za-z0-9]+$/).max(100) }).safeParse(await req.json());
+    const parsed = z.object({ provider_id: z.string().regex(/^qr_[A-Za-z0-9]+$/).max(100) }).safeParse(await req.json().catch(() => null));
     if (!parsed.success) return json({ error: "A valid Razorpay QR ID is required" }, 400);
     const id = parsed.data.provider_id;
     const { data: rp, error: lookupError } = await db.from("razorpay_payments").select("*").eq("razorpay_order_id", id).maybeSingle();
