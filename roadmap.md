@@ -1,7 +1,6 @@
-# Admin panel repairs
-- [x] Add counted pagination to orders, customers, inventory, and top-ups in both panels.
-- [x] Restore Dashboard navigation and refresh the active view reliably.
-- [x] Make canceling top-up rejection do nothing.
-- [x] Guard bulk approval/rejection against ineligible or already processed orders.
-- [x] Add missing standalone customer and wallet tools using existing authenticated actions.
-- [x] Run focused regression tests, deploy the admin API, and verify authenticated flows in both panels.
+# Admin operations views
+- [x] Add authenticated stock planning with country/type thresholds, oldest stock, recent demand, and coverage.
+- [x] Add a complete customer view with orders, wallet activity, payments, top-ups, and private notes.
+- [x] Add a paginated Needs action queue with waiting time, reasons, stock shortages, and linked records.
+- [x] Add all three views to both admin panels without automatic credits or delivery retries.
+- [x] Test calculations and permissions, deploy the admin API, and verify the real admin flows.

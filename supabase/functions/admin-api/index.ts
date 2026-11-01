@@ -1,5 +1,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { razorpayAdmin } from "./razorpay.ts";
+import { operationsAdmin } from "./operations.ts";
 import { pageBounds, uniqueOrderIds, claimReviewedOrder, readAllRows } from "../_shared/admin-operations.ts";
 
 const corsHeaders = {
@@ -51,6 +52,8 @@ Deno.serve(async (req) => {
     const action = url.searchParams.get("action");
     const paymentResponse = await razorpayAdmin(req, supabase, corsHeaders);
     if (paymentResponse) return paymentResponse;
+    const operationsResponse = await operationsAdmin(req, supabase, corsHeaders);
+    if (operationsResponse) return operationsResponse;
 
     // ========== GET ACTIONS ==========
     if (req.method === "GET" && action === "broadcast_audience") {
