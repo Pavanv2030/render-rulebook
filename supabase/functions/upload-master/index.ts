@@ -1,5 +1,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { BlobReader, ZipReader, BlobWriter } from "https://esm.sh/@zip.js/zip.js@2.7.34";
+import { adminCors, authenticatedAdmin } from "../_shared/admin-auth.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -9,13 +10,12 @@ const corsHeaders = {
 const COUNTRIES = ["IN", "US", "UK", "ET", "AR", "BR", "DE", "FR", "NG", "KE", "ZA", "AE", "SA", "TR", "CA", "AU", "JP", "RU", "TM", "MG"];
 
 Deno.serve(async (req) => {
+  const corsHeaders = adminCors(req);
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
 
-  const ADMIN_PASSWORD = Deno.env.get("ADMIN_PASSWORD");
-  const adminKey = req.headers.get("x-admin-key");
-  if (!ADMIN_PASSWORD || adminKey !== ADMIN_PASSWORD) {
+  if (!await authenticatedAdmin(req)) {
     return new Response(JSON.stringify({ error: "Unauthorized" }), {
       status: 401,
       headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -111,7 +111,8 @@ Deno.serve(async (req) => {
         }
 
         const blobWriter = new BlobWriter();
-        const blob = await entry.getData!(blobWriter);
+        if (!entry.getData) { skipped++; continue; }
+        const blob = await entry.getData(blobWriter);
 
         const { error: uploadError } = await supabase.storage
           .from("account-files")

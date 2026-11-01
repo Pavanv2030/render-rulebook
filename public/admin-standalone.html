@@ -351,7 +351,8 @@ const CONFIG = {
 const BASE_URL = `https://${CONFIG.PROJECT_ID}.supabase.co/functions/v1`;
 
 // ===================== STATE =====================
-let adminKey = localStorage.getItem("admin_key") || "";
+localStorage.removeItem("admin_key");
+let adminKey = "";
 let currentTab = "dashboard";
 let orders = [], customers = [], customerStats = {}, pricing = [], inventoryList = [], cryptoWallets = [], upiWallets = [];
 let dashboard = null, inventoryStats = null;
@@ -371,15 +372,22 @@ async function apiFetch(endpoint, options = {}) {
     ...options,
     headers: { "x-admin-key": adminKey, "apikey": CONFIG.API_KEY, ...(options.headers || {}) },
   });
-  if (res.status === 401) { logout(); document.getElementById("loginError").textContent="Invalid admin password";document.getElementById("loginError").classList.remove("hidden"); throw new Error("Unauthorized"); }
+  if (res.status === 401) { logout(); document.getElementById("loginError").textContent="Your admin session expired. Please sign in again.";document.getElementById("loginError").classList.remove("hidden"); throw new Error("Unauthorized"); }
   return res.json();
 }
 
 // ===================== AUTH =====================
-document.getElementById("loginForm").addEventListener("submit", (e) => {
+document.getElementById("loginForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const pw = document.getElementById("passwordInput").value.trim();
-  if (pw) { adminKey = pw; localStorage.setItem("admin_key", pw); document.getElementById("passwordInput").value = ""; initApp(); }
+  document.getElementById("passwordInput").value = "";
+  if (!pw) return;
+  try {
+    const response = await fetch(`${BASE_URL}/admin-api?action=login`, {method:"POST",headers:{"Content-Type":"application/json",apikey:CONFIG.API_KEY},body:JSON.stringify({password:pw})});
+    const result = await response.json();
+    if (!response.ok || !result.token) throw new Error(result.error || "Sign-in failed");
+    adminKey = result.token; initApp();
+  } catch (error) { const el=document.getElementById("loginError");el.textContent=error.message;el.classList.remove("hidden"); }
 });
 
 function logout() {

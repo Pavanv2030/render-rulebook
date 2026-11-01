@@ -1,5 +1,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { BlobWriter, ZipWriter, BlobReader } from "https://esm.sh/@zip.js/zip.js@2.7.34";
+import { adminCors, authenticatedAdmin } from "../_shared/admin-auth.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -17,7 +18,7 @@ async function sendTelegramDocument(botToken: string, chatId: string, fileBlob: 
     method: "POST",
     body: formData,
   });
-  try { return await res.json(); } catch { return { ok: false, error: `http_${res.status}` }; }
+  try { return await res.json(); } catch { return { ok: false, error: "delivery_unconfirmed", ambiguous: true }; }
 }
 
 // Retry the Telegram document send with exponential backoff.
@@ -37,6 +38,7 @@ async function sendTelegramDocumentWithRetry(
       const resp = await sendTelegramDocument(botToken, chatId, fileBlob, caption, fileName);
       lastResp = resp;
       if (resp?.ok) return { ok: true, attempts: attempt, response: resp };
+      if (resp?.ambiguous) return { ok: false, attempts: attempt, error: "delivery_unconfirmed" };
       // Honor Telegram rate-limit hint when present
       const retryAfter = Number(resp?.parameters?.retry_after) || 0;
       lastErr = JSON.stringify(resp);
@@ -44,12 +46,8 @@ async function sendTelegramDocumentWithRetry(
       const backoff = retryAfter > 0 ? retryAfter * 1000 : Math.min(15000, 1000 * 2 ** (attempt - 1));
       if (attempt < maxAttempts) await new Promise((r) => setTimeout(r, backoff));
     } catch (e) {
-      lastErr = (e as Error).message;
-      console.error(`sendTelegramDocument attempt ${attempt}/${maxAttempts} threw:`, lastErr);
-      if (attempt < maxAttempts) {
-        const backoff = Math.min(15000, 1000 * 2 ** (attempt - 1));
-        await new Promise((r) => setTimeout(r, backoff));
-      }
+      // Network failure may follow a successful send. Never resend an ambiguous attempt.
+      return { ok: false, attempts: attempt, error: "delivery_unconfirmed" };
     }
   }
   return { ok: false, attempts: maxAttempts, response: lastResp, error: lastErr };
@@ -85,6 +83,7 @@ function buildProgress(orderId: string, country: string, current: number, total:
 }
 
 Deno.serve(async (req) => {
+  const corsHeaders = adminCors(req);
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -97,87 +96,35 @@ Deno.serve(async (req) => {
   const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
 
   // Support both service-role calls and admin-key calls
-  const adminKey = req.headers.get("x-admin-key");
-  const authHeader = req.headers.get("authorization");
-  const ADMIN_PASSWORD = Deno.env.get("ADMIN_PASSWORD");
-  const isServiceRole = authHeader?.includes(SUPABASE_SERVICE_ROLE_KEY);
-  const isAdmin = ADMIN_PASSWORD && adminKey === ADMIN_PASSWORD;
-
-  if (!isServiceRole && !isAdmin) {
+  if (!await authenticatedAdmin(req, true)) {
     return new Response(JSON.stringify({ error: "Unauthorized" }), {
       status: 401,
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   }
 
+  let claimedOrderId: string | null = null;
+  const claim = crypto.randomUUID();
+  let sendStarted = false;
   try {
     const { orderId } = await req.json();
 
-    if (!orderId) {
+    if (typeof orderId !== "string" || !/^ORD[A-Z0-9-]{1,40}$/i.test(orderId)) {
       return new Response(JSON.stringify({ error: "orderId required" }), {
         status: 400,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
 
-    // Get order details
-    const { data: order, error: orderError } = await supabase
-      .from("orders")
-      .select("*")
-      .eq("order_id", orderId)
-      .single();
-
-    if (orderError || !order) {
-      return new Response(JSON.stringify({ error: "Order not found" }), {
-        status: 404,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
-    }
-
+    const { data: reservation, error: reserveError } = await supabase.rpc("reserve_order_inventory", { _order_id: orderId, _claim: claim });
+    if (reserveError) throw new Error(reserveError.message);
+    if (!reservation?.success) return new Response(JSON.stringify(reservation || { error: "Could not reserve stock" }), { status: reservation?.error === "insufficient_stock" ? 200 : 409, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+    claimedOrderId = orderId;
+    const order = reservation.order;
+    const availableAccounts: any[] = reservation.accounts;
     const accountType = order.account_type.toLowerCase().includes("aged") ? "aged" : "regular";
     const country = order.country || "IN";
-
-    // Pick N available accounts filtered by country + type
-    const { data: availableAccounts, error: invError } = await supabase
-      .from("account_inventory")
-      .select("*")
-      .eq("account_type", accountType)
-      .eq("country", country)
-      .eq("status", "available")
-      .limit(order.quantity);
-
-    if (invError) throw invError;
-
-    if (!availableAccounts || availableAccounts.length < order.quantity) {
-      const available = availableAccounts?.length || 0;
-      if (BOT_TOKEN && order.customer_id && !order.customer_id.startsWith("web_")) {
-        await sendTelegramMessage(BOT_TOKEN, order.customer_id,
-          `⚠️ *Order Update*\n\n🆔 Order: \`${orderId}\`\n\n` +
-          `We're currently restocking ${accountType} accounts for ${country}. ` +
-          `Only ${available}/${order.quantity} available.\n` +
-          `Your order will be fulfilled as soon as stock is replenished. We'll notify you! 🙏`
-        );
-      }
-      return new Response(JSON.stringify({
-        success: false,
-        error: "insufficient_stock",
-        available,
-        requested: order.quantity,
-      }), {
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
-    }
-
-    // Allocate accounts
     const accountIds = availableAccounts.map(a => a.id);
-    await supabase
-      .from("account_inventory")
-      .update({
-        status: "allocated",
-        order_id: orderId,
-        allocated_at: new Date().toISOString(),
-      })
-      .in("id", accountIds);
 
     // Create ZIP
     const zipBlobWriter = new BlobWriter("application/zip");
@@ -187,7 +134,7 @@ Deno.serve(async (req) => {
     let progressMsgId: number | null = null;
     const isTgUser = !!(BOT_TOKEN && order.customer_id && !order.customer_id.startsWith("web_"));
     if (isTgUser) {
-      progressMsgId = await sendTelegramMessage(BOT_TOKEN!, order.customer_id, buildProgress(orderId, country, 0, order.quantity));
+      progressMsgId = await sendTelegramMessage(BOT_TOKEN || "", order.customer_id, buildProgress(orderId, country, 0, order.quantity));
     }
 
     const stepEvery = Math.max(1, Math.floor(availableAccounts.length / 10));
@@ -198,19 +145,24 @@ Deno.serve(async (req) => {
         .download(account.file_path);
 
       if (dlError || !fileData) {
-        console.error(`Failed to download ${account.file_path}:`, dlError);
-        continue;
+        throw new Error("A reserved account file could not be downloaded");
       }
 
       await zipWriter.add(account.file_name, new BlobReader(fileData));
 
       if (isTgUser && progressMsgId && (i === availableAccounts.length - 1 || i % stepEvery === 0)) {
-        await editTelegramMessage(BOT_TOKEN!, order.customer_id, progressMsgId, buildProgress(orderId, country, i + 1, order.quantity));
+        await editTelegramMessage(BOT_TOKEN || "", order.customer_id, progressMsgId, buildProgress(orderId, country, i + 1, order.quantity));
       }
     }
 
     await zipWriter.close();
     const zipBlob = await zipBlobWriter.getData();
+    const deliveryPath = `orders/${orderId}/accounts_${orderId}.zip`;
+    const { error: storageError } = await supabase.storage.from("account-files").upload(deliveryPath, zipBlob, { upsert: true, contentType: "application/zip" });
+    if (storageError) throw new Error("Delivery file could not be saved");
+    const { data: ready, error: readyError } = await supabase.from("orders").update({ delivery_state: "sending" }).eq("order_id", orderId).eq("delivery_claim", claim).eq("delivery_state", "preparing").select("id");
+    if (readyError || ready?.length !== 1) throw new Error("Delivery claim changed");
+    sendStarted = true;
 
     // 🚀 Send to customer FIRST — only mark delivered after a successful Telegram send.
     // (Previously we uploaded to storage + marked delivered before sending, so any
@@ -220,7 +172,7 @@ Deno.serve(async (req) => {
     let sendAttempts = 0;
     if (isTgUser) {
       const result = await sendTelegramDocumentWithRetry(
-        BOT_TOKEN!,
+        BOT_TOKEN || "",
         order.customer_id,
         zipBlob,
         `✅ *Order Delivered!*\n\n🆔 Order: \`${orderId}\`\n🌍 Country: ${country}\n📦 ${order.quantity}x ${order.account_type} accounts\n\n📥 Your accounts are attached above.\nThank you for your purchase! 🚀\n\nType /start to order more!`,
@@ -230,7 +182,7 @@ Deno.serve(async (req) => {
       sendAttempts = result.attempts;
       if (result.ok) {
         sentToCustomer = true;
-        await sendTelegramMessage(BOT_TOKEN!, order.customer_id,
+        await sendTelegramMessage(BOT_TOKEN || "", order.customer_id,
           `🔐 *Two-Step Verification Code*\n\n` +
           `Your 2FA code for the accounts: \`123\`\n\n` +
           `Use this code when prompted during login.`
@@ -244,19 +196,17 @@ Deno.serve(async (req) => {
     }
 
     if (!sentToCustomer) {
-      // Release the allocated accounts so the order can be retried cleanly
-      await supabase.from("account_inventory")
-        .update({ status: "available", order_id: null, allocated_at: null })
-        .in("id", accountIds);
+      // Retain ownership after a send attempt: Telegram acceptance can be uncertain.
+      await supabase.from("orders").update({ delivery_state: "unconfirmed" }).eq("order_id", orderId).eq("delivery_claim", claim);
 
       if (isTgUser && progressMsgId) {
-        await editTelegramMessage(BOT_TOKEN!, order.customer_id, progressMsgId,
+        await editTelegramMessage(BOT_TOKEN || "", order.customer_id, progressMsgId,
           `⚠️ *Delivery failed*\n\n🆔 Order: \`${orderId}\`\n\nWe couldn't send the accounts file. Our team has been notified and will re-deliver shortly.`);
       }
       const ADMIN_BOT_TOKEN_ERR = Deno.env.get("ADMIN_BOT_TOKEN");
       if (ADMIN_BOT_TOKEN_ERR && ADMIN_CHAT_ID) {
         await sendTelegramMessage(ADMIN_BOT_TOKEN_ERR, ADMIN_CHAT_ID,
-          `🚨 *Delivery FAILED* (after ${sendAttempts} retries)\n━━━━━━━━━━━━━━━\n🆔 \`${orderId}\`\n👤 \`${order.customer_id}\`\n🌍 ${country} × ${order.quantity}\n\nError: ${sendError || "unknown"}\n\nAccounts re-released to inventory. Please re-trigger delivery from admin.`);
+          `🚨 *Delivery needs review*\n━━━━━━━━━━━━━━━\n🆔 \`${orderId}\`\n👤 \`${order.customer_id}\`\n🌍 ${country} × ${order.quantity}\n\nAccounts remain reserved. Confirm receipt before any manual resend.`);
       }
       return new Response(JSON.stringify({ success: false, error: "telegram_send_failed", attempts: sendAttempts, detail: sendError }), {
         status: 502,
@@ -264,18 +214,8 @@ Deno.serve(async (req) => {
       });
     }
 
-    // Store delivered ZIP for admin/audit access (after successful send)
-    const deliveryPath = `orders/${orderId}/accounts_${orderId}.zip`;
-    await supabase.storage
-      .from("account-files")
-      .upload(deliveryPath, zipBlob, { upsert: true, contentType: "application/zip" });
-
-    // Update order to delivered
-    await supabase.from("orders").update({
-      status: "delivered",
-      delivery_file_path: deliveryPath,
-      delivered_at: new Date().toISOString(),
-    }).eq("order_id", orderId);
+    const { data: finalized, error: finalError } = await supabase.rpc("finalize_order_delivery", { _order_id: orderId, _claim: claim, _path: deliveryPath });
+    if (finalError || !finalized) throw new Error("Delivery acknowledgement needs review");
 
     // Reset conversation state
     await supabase.from("conversation_states")
@@ -319,6 +259,10 @@ Deno.serve(async (req) => {
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   } catch (error) {
+    if (claimedOrderId) {
+      if (!sendStarted) await supabase.rpc("release_prepared_inventory", { _order_id: claimedOrderId, _claim: claim });
+      else await supabase.from("orders").update({ delivery_state: "unconfirmed" }).eq("order_id", claimedOrderId).eq("delivery_claim", claim).neq("delivery_state", "delivered");
+    }
     console.error("Auto-deliver error:", error);
     return new Response(JSON.stringify({ error: (error as Error).message }), {
       status: 500,
