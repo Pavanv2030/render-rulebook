@@ -99,6 +99,12 @@
 
     .wallet-dialog { background:var(--card);color:var(--fg);border:1px solid var(--border);border-radius:8px;padding:1.25rem;margin:auto;width:min(800px,90vw);max-height:85vh;overflow:auto; }
     .paging { display:flex;flex-wrap:wrap;gap:0.75rem;align-items:center;justify-content:space-between;padding:0.75rem 0;color:var(--muted);font-size:0.75rem; }
+    .ops-inline { display:flex;flex-wrap:wrap;align-items:center;gap:0.5rem;margin:0.75rem 0; }
+    .ops-inline > .input { width:auto;flex:1;min-width:120px; }
+    .ops-summary { border-top:1px solid var(--border);border-bottom:1px solid var(--border);padding:1rem 0;margin:1rem 0; }
+    .ops-warning { color:var(--warning); }
+    .ops-note { white-space:pre-wrap;overflow-wrap:anywhere; }
+    .ops-number { max-width:90px; }
     .hidden { display: none !important; }
 
     .pricing-edit-card { background: var(--secondary); border-radius: var(--radius); padding: 1rem; }
@@ -135,6 +141,8 @@
 
   <div class="tabs" id="tabsContainer">
     <button class="tab active" data-tab="dashboard">📊 Dashboard</button>
+    <button class="tab" data-tab="needs_action">⚠ Needs action</button>
+    <button class="tab" data-tab="stock_planning">📈 Stock planning</button>
     <button class="tab" data-tab="orders">📦 Orders</button>
     <button class="tab" data-tab="inventory">🗄️ Inventory</button>
     <button class="tab" data-tab="customers">👥 Customers</button>
@@ -146,6 +154,8 @@
     <button class="tab" data-tab="broadcast">📢 Broadcast</button>
   </div>
 
+  <div id="tab-stock_planning" class="tab-content hidden"><h2>Stock planning</h2><div id="stockSummary" class="ops-summary"></div><div class="ops-inline"><input class="input" aria-label="Search stock" placeholder="Country or type" oninput="stockSearch=this.value;renderStockPlan()"><select class="input" aria-label="Stock demand period" onchange="stockDays=Number(this.value);fetchStockPlan()"><option value="7">Last 7 days</option><option value="30">Last 30 days</option></select><label><input type="checkbox" onchange="stockLow=this.checked;renderStockPlan()"> Low stock / shortages</label><button class="btn btn-secondary" onclick="fetchStockPlan()">↻ Refresh</button></div><div id="stockPlanList"></div><p class="input-label">Coverage estimate uses delivered quantities and delivery dates; available stock is reduced by the current payment-review and approved backlog.</p></div>
+  <div id="tab-needs_action" class="tab-content hidden"><h2>Needs action</h2><div id="actionSummary" class="ops-summary"></div><div class="ops-inline"><input class="input" aria-label="Search needs action" placeholder="Order, customer or payment ID" onchange="opsSearch=this.value;opsPage=1;fetchNeedsAction()"><select class="input" aria-label="Action category" onchange="opsKind=this.value;opsPage=1;fetchNeedsAction()"><option value="all">All categories</option><option value="orders">Orders</option><option value="topups">Pending top-ups</option><option value="payments">Payment discrepancies</option><option value="events">Unmatched events</option></select><button class="btn btn-secondary" onclick="fetchNeedsAction()">↻ Refresh</button></div><div id="actionList"></div><div id="actionPaging"></div></div>
   <!-- DASHBOARD -->
   <div id="tab-dashboard" class="tab-content">
     <div class="grid-4" id="revenueCards"></div>
@@ -411,6 +421,8 @@ async function loadTabData(tab) {
   if(tab==='autopay') return fetchRazorpayPayments();
   if(tab==='wallets') return Promise.all([fetchTopups(),...(document.getElementById('walletLookup').value.trim()?[lookupWallet()]:[])]);
   if(tab==='broadcast') return fetchAudience();
+  if(tab==='stock_planning') return fetchStockPlan();
+  if(tab==='needs_action') return fetchNeedsAction();
 }
 
 // ===================== DATA FETCHING =====================
@@ -772,7 +784,7 @@ function renderCustomers() {
           <td style="font-weight:500;">₹${stats.total_spent.toLocaleString()}</td>
           <td style="font-size:0.75rem;color:var(--muted);">${new Date(c.created_at).toLocaleDateString()}</td>
           <td>${c.is_blocked?'Blocked':'Active'}</td>
-          <td><button class="btn btn-secondary customer-orders" data-id="${rzpEscape(c.telegram_id)}">Orders</button><button class="btn btn-secondary customer-message" data-id="${rzpEscape(c.telegram_id)}">Message</button><button class="btn btn-danger customer-block" data-id="${rzpEscape(c.telegram_id)}" data-block="${!c.is_blocked}">${c.is_blocked?'Unblock':'Block'}</button></td>
+          <td><button class="btn btn-secondary customer-orders" data-id="${rzpEscape(c.telegram_id)}">View customer</button><button class="btn btn-secondary customer-message" data-id="${rzpEscape(c.telegram_id)}">Message</button><button class="btn btn-danger customer-block" data-id="${rzpEscape(c.telegram_id)}" data-block="${!c.is_blocked}">${c.is_blocked?'Unblock':'Block'}</button></td>
         </tr>`;
       }).join("");
 
@@ -787,8 +799,8 @@ function changePage(kind,delta) {
   pages[kind]+=delta;selectedInvIds.clear();
   ({orders:fetchOrders,inventory:fetchInventoryList,customers:fetchCustomers,topups:fetchTopups})[kind]();
 }
-async function adminAction(body) {
-  const result=await apiFetch(`${BASE_URL}/admin-api`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+async function adminAction(body,query=false) {
+  const result=await apiFetch(`${BASE_URL}/admin-api${query?"?action="+body.action:""}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   if(result.error) throw new Error(result.error);return result;
 }
 document.getElementById('customersTableBody').addEventListener('click',async e=>{
@@ -799,14 +811,7 @@ document.getElementById('customersTableBody').addEventListener('click',async e=>
     if(b.classList.contains('customer-message')) {const message=prompt('Message to customer:');if(message?.trim()){await adminAction({action:'send_customer_message',telegram_id:b.dataset.id,message});showSuccess('Message sent');}}
   } catch(e){showError(e.message);}finally{b.disabled=false;}
 });
-async function viewCustomerOrders(id) {
-  customerDetailId=id;
-  try {
-    const result=await apiFetch(`${BASE_URL}/admin-api?action=customer_orders&customer_id=${encodeURIComponent(id)}`);if(result.error)throw new Error(result.error);
-    document.getElementById('customerDetailBody').innerHTML=`<h3>Orders for ${rzpEscape(id)}</h3><div class="overflow-x"><table><thead><tr><th>Order ID</th><th>Country</th><th>Quantity</th><th>Amount</th><th>Status</th><th>Date</th></tr></thead><tbody>${result.orders.map(o=>`<tr><td>${rzpEscape(o.order_id)}</td><td>${rzpEscape(o.country)}</td><td>${Number(o.quantity)}</td><td>${rzpEscape(o.currency)} ${Number(o.amount).toFixed(2)}</td><td>${rzpEscape(o.status)}</td><td>${rzpEscape(rzpTime(o.created_at))}</td></tr>`).join('')||'<tr><td colspan="6">No orders found</td></tr>'}</tbody></table></div>`;
-    const dialog=document.getElementById('customerDetail');if(!dialog.open)dialog.showModal();
-  }catch(e){showError(e.message);}
-}
+async function viewCustomerOrders(id) {return openCustomerOverview(id);}
 async function fetchTopups() {
   try {
     const result=await adminAction({action:'list_topups',status:document.getElementById('topupFilter').value,page:pages.topups});topups=result.topups;totals.topups=result.total||0;
@@ -1071,6 +1076,64 @@ async function sendBroadcast() {
     else { showSuccess(`✅ Broadcast queued! Sending to ${result.total ?? 0} customers${result.skipped ? ` (${result.skipped} skipped)` : ""}. Delivery runs in the background.`); document.getElementById("broadcastMsg").value = ""; }
   } catch (e) { showError(e.message); }
 }
+
+let opsPage=1,opsKind='all',opsSearch='',stockDays=7,stockReport=null,stockLow=false,stockSearch='',overviewTab='orders',overviewPages={},overviewReport=null;
+const opsAge=value=>{const h=Math.max(0,Math.floor((Date.now()-Date.parse(value))/3600000));return h<24?`${h}h`:`${Math.floor(h/24)}d ${h%24}h`;};
+const opsMoney=(value,currency='INR')=>value===null?'—':`${currency==='INR'?'₹':'$'}${Number(value).toFixed(2)}`;
+const opsTable=(heads,rows)=>`<div class="overflow-x"><table><thead><tr>${heads.map(h=>`<th>${rzpEscape(h)}</th>`).join('')}</tr></thead><tbody>${rows.map(row=>`<tr>${row.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')||`<tr><td colspan="${heads.length}">No matching records</td></tr>`}</tbody></table></div>`;
+async function fetchStockPlan(){
+ try{const r=await apiFetch(`${BASE_URL}/admin-api?action=stock_plan&days=${stockDays}`);if(r.error)throw new Error(r.error);stockReport=r;renderStockPlan();}catch(e){showError(e.message);}
+}
+function renderStockPlan(){
+ if(!stockReport)return;
+ const rows=stockReport.rows.filter(r=>(!stockLow||r.low_stock||r.shortage)&&`${r.country} ${r.country_name} ${r.account_type}`.toLowerCase().includes(stockSearch.toLowerCase()));
+ document.getElementById('stockSummary').textContent=`Available: ${stockReport.rows.reduce((n,r)=>n+r.available,0)} · Allocated: ${stockReport.rows.reduce((n,r)=>n+r.allocated,0)} · Low-stock lines: ${stockReport.rows.filter(r=>r.low_stock).length} · Last refreshed: ${rzpTime(stockReport.refreshed_at)}`;
+ document.getElementById('stockPlanList').innerHTML=opsTable(['Country / Type','Available / Allocated','Awaiting accounts',`Delivered (${stockDays}d)`,'Coverage after backlog','Oldest available','Low-stock threshold','Actions'],rows.map(r=>[
+ `${rzpEscape(r.country_name)} · ${rzpEscape(r.country)}<div>${rzpEscape(r.account_type)}</div>${r.shortage?`<div class="ops-warning">${r.shortage} short</div>`:''}`,`<span class="${r.low_stock?'ops-warning':''}">${r.available} / ${r.allocated}</span>`,r.backlog,r.demand,r.coverage_days===null?'No recent delivered demand':`${r.coverage_days.toFixed(1)} days`,r.oldest_days===null?'—':`${r.oldest_days} days`,
+ `<div class="ops-inline"><input class="input ops-number" type="number" min="0" max="100000" aria-label="Threshold ${rzpEscape(r.country)} ${r.account_type}" id="rule_${rzpEscape(r.key)}" value="${r.threshold}"><button class="btn btn-secondary stock-save" data-key="${rzpEscape(r.key)}" title="Save threshold">💾</button></div>`,
+ `<button class="btn btn-secondary stock-open" data-country="${rzpEscape(r.country)}" data-type="${r.account_type}">Inventory</button>`]));
+}
+document.getElementById('stockPlanList').addEventListener('click',async e=>{
+ const b=e.target.closest('button');if(!b)return;
+ if(b.classList.contains('stock-open')){document.querySelector('[data-tab=inventory]').click();document.getElementById('invFilterCountry').value=b.dataset.country;document.getElementById('invFilterType').value=b.dataset.type;pages.inventory=1;await fetchInventoryList();return;}
+ if(b.classList.contains('stock-save')){const r=stockReport.rows.find(r=>r.key===b.dataset.key),threshold=Number(document.getElementById('rule_'+r.key).value);if(!Number.isInteger(threshold)||threshold<0||threshold>100000){showError('Threshold must be a whole number from 0 to 100000');return;}b.disabled=true;try{await adminAction({action:'stock_rule',country:r.country,account_type:r.account_type,threshold},true);showSuccess('Threshold saved');await fetchStockPlan();}catch(e){showError(e.message);}finally{b.disabled=false;}}
+});
+async function fetchNeedsAction(){
+ try{const q=new URLSearchParams({action:'needs_action',page:String(opsPage),kind:opsKind,search:opsSearch});const r=await apiFetch(`${BASE_URL}/admin-api?${q}`);if(r.error)throw new Error(r.error);
+ document.getElementById('actionSummary').textContent=`Orders: ${r.counts.orders} · Pending top-ups: ${r.counts.topups} · Payment discrepancies: ${r.counts.payments} · Unmatched events: ${r.counts.events} · Oldest first`;
+ document.getElementById('actionList').innerHTML=opsTable(['Reference','Customer','Amount','Waiting','Reason','Actions'],r.rows.map(x=>[
+ `<code>${rzpEscape(x.reference)}</code>`,x.customer_id?`<button class="btn btn-secondary ops-customer" data-id="${rzpEscape(x.customer_id)}">${rzpEscape(x.customer_id)}</button>`:'Unlinked',opsMoney(x.amount,x.currency),`<span title="${rzpEscape(rzpTime(x.created_at))}">${opsAge(x.created_at)}</span>`,`${rzpEscape(x.reason)}<div>${rzpEscape(x.status.replaceAll('_',' '))}</div>`,
+ `<button class="btn btn-secondary ops-related" data-kind="${x.kind}" data-provider="${rzpEscape(x.provider_id||'')}">${x.kind==='orders'?'Orders':x.kind==='topups'?'Wallets':'Payment history'}</button>`]));
+ document.getElementById('actionPaging').innerHTML=`<div class="paging">${r.total} matching action items · Page ${opsPage} of ${Math.max(1,Math.ceil(r.total/50))}<span><button class="btn btn-secondary" ${opsPage<=1?'disabled':''} onclick="opsPage--;fetchNeedsAction()">←</button><button class="btn btn-secondary" ${opsPage*50>=r.total?'disabled':''} onclick="opsPage++;fetchNeedsAction()">→</button></span></div>`;
+ }catch(e){showError(e.message);}
+}
+document.getElementById('actionList').addEventListener('click',async e=>{
+ const b=e.target.closest('button');if(!b)return;
+ if(b.classList.contains('ops-customer')){await openCustomerOverview(b.dataset.id);return;}
+ if(b.classList.contains('ops-related')){const k=b.dataset.kind;if(k==='orders'){statusFilter='all';pages.orders=1;document.querySelector('[data-tab=orders]').click();}else if(k==='topups')document.querySelector('[data-tab=wallets]').click();else{document.querySelector('[data-tab=autopay]').click();if(b.dataset.provider)await showRzpHistory(b.dataset.provider);}}
+});
+async function openCustomerOverview(id){
+ if(id!==customerDetailId){overviewPages={};overviewTab='orders';}customerDetailId=id;
+ try{const q=new URLSearchParams({action:'customer_detail',customer_id:id});Object.entries(overviewPages).forEach(([k,v])=>q.set(k+'_page',String(v)));const r=await apiFetch(`${BASE_URL}/admin-api?${q}`);if(r.error)throw new Error(r.error);overviewReport=r;renderCustomerOverview();const d=document.getElementById('customerDetail');if(!d.open)d.showModal();}catch(e){showError(e.message);}
+}
+function renderCustomerOverview(){
+ const r=overviewReport,c=r.customer,tab=overviewTab,rows=r[tab];let heads,cells;
+ if(tab==='orders'){heads=['Order','Country / Type','Qty','Amount','Payment / Status','Created / Delivered'];cells=rows.map(x=>[rzpEscape(x.order_id),rzpEscape(`${x.country} / ${x.account_type}`),x.quantity,opsMoney(x.amount,x.currency),rzpEscape(`${x.payment_method||'—'} / ${x.status}`),rzpEscape(`${rzpTime(x.created_at)} / ${rzpTime(x.delivered_at)}`)]);}
+ else if(tab==='transactions'){heads=['Date','Type','Amount','Reference','Note'];cells=rows.map(x=>[rzpEscape(rzpTime(x.created_at)),rzpEscape(x.type),opsMoney(x.amount,x.currency),rzpEscape(x.reference_id||'—'),rzpEscape(x.note||'—')]);}
+ else if(tab==='payments'){heads=['Date','QR / Payment ID','Order / Purpose','Amount','Payment / Fulfillment'];cells=rows.map(x=>[rzpEscape(rzpTime(x.created_at)),`${rzpEscape(x.razorpay_order_id)}<div>${rzpEscape(x.razorpay_payment_id||'—')}</div>`,rzpEscape(`${x.reference_id||'—'} / ${x.purpose}`),opsMoney(x.amount,x.currency),rzpEscape(`${x.status} / ${x.fulfillment_status}`)]);}
+ else if(tab==='topups'){heads=['Date','Amount','Method','Proof','Status / Notes'];cells=rows.map(x=>[rzpEscape(rzpTime(x.created_at)),opsMoney(x.amount,x.currency),rzpEscape(x.payment_method),rzpEscape(x.proof_text||'—'),rzpEscape(`${x.status} / ${x.admin_notes||'—'}`)]);}
+ else{heads=['Date','Internal note'];cells=rows.map(x=>[rzpEscape(rzpTime(x.created_at)),`<p class="ops-note">${rzpEscape(x.note)}</p>`]);}
+ const page=overviewPages[tab]||1,total=r.totals[tab];
+ document.getElementById('customerDetailBody').innerHTML=`<h2>${rzpEscape(c.first_name||'Customer')} ${c.username?'· @'+rzpEscape(c.username):''}</h2><p>${rzpEscape(customerDetailId)} · ${rzpEscape(c.customer_code||'')} · ${c.is_blocked?'Blocked':'Active'}</p><button class="btn btn-secondary" onclick="openCustomerOverview(customerDetailId)">↻ Refresh</button><button class="btn btn-danger" onclick="overviewBlock()">${c.is_blocked?'Unblock':'Block'}</button>
+ <div class="ops-summary">Wallet INR ${opsMoney(r.wallet.balance_inr)} · Wallet USDT ${opsMoney(r.wallet.balance_usdt,'USDT')} · Orders / Delivered: ${r.stats.orders} / ${r.stats.delivered} · Delivered purchases: ${opsMoney(r.stats.spent_inr)} / ${opsMoney(r.stats.spent_usdt,'USDT')}</div>
+ <div class="ops-inline">${['orders','transactions','payments','topups','notes'].map(k=>`<button class="btn ${tab===k?'btn-primary':'btn-secondary'}" onclick="overviewTab='${k}';renderCustomerOverview()">${k==='transactions'?'Wallet activity':k==='notes'?'Internal notes':k==='topups'?'Top-ups':k} (${r.totals[k]})</button>`).join('')}</div>
+ ${opsTable(heads,cells)}<div class="paging">${total} matching ${tab} · Page ${page} of ${Math.max(1,Math.ceil(total/50))}<span><button class="btn btn-secondary" ${page<=1?'disabled':''} onclick="overviewPages[overviewTab]=${page-1};openCustomerOverview(customerDetailId)">←</button><button class="btn btn-secondary" ${page*50>=total?'disabled':''} onclick="overviewPages[overviewTab]=${page+1};openCustomerOverview(customerDetailId)">→</button></span></div>
+ ${tab==='notes'?'<label class="input-label">Internal note</label><textarea id="overviewNote" class="input" rows="3" maxlength="2000"></textarea><button class="btn btn-primary" onclick="overviewSaveNote(this)">💾 Save note</button>':''}
+ <div id="overviewNotice" role="status"></div><div class="ops-inline"><input id="overviewMessage" class="input" placeholder="Message customer" aria-label="Message customer" maxlength="4000"><button class="btn btn-primary" ${/^\d+$/.test(customerDetailId)?'':'disabled'} onclick="overviewMessage(this)">Send</button></div>`;
+}
+async function overviewSaveNote(button){const note=document.getElementById('overviewNote').value.trim();if(!note)return;button.disabled=true;try{await adminAction({action:'customer_note',customer_id:customerDetailId,note},true);await openCustomerOverview(customerDetailId);document.getElementById('overviewNotice').textContent='Note saved';}catch(e){document.getElementById('overviewNotice').textContent=e.message;}finally{button.disabled=false;}}
+async function overviewMessage(button){const message=document.getElementById('overviewMessage').value.trim();if(!message)return;button.disabled=true;try{await adminAction({action:'send_customer_message',telegram_id:customerDetailId,message});document.getElementById('overviewMessage').value='';document.getElementById('overviewNotice').textContent='Message sent';}catch(e){document.getElementById('overviewNotice').textContent=e.message;}finally{button.disabled=false;}}
+async function overviewBlock(){if(!confirm(`${overviewReport.customer.is_blocked?'Unblock':'Block'} this customer?`))return;try{await adminAction({action:'block_customer',telegram_id:customerDetailId,block:!overviewReport.customer.is_blocked});await openCustomerOverview(customerDetailId);await fetchCustomers();}catch(e){showError(e.message);}}
 
 // ===================== INIT =====================
 if (adminKey) initApp();
