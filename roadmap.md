@@ -1,10 +1,12 @@
 # Confirmed security repairs
-- [ ] Make wallet order payments atomic and idempotent.
-- [ ] Atomically reserve stock and protect repeated delivery.
-- [ ] Make seller credits and withdrawal holds atomic and ledger-backed.
-- [ ] Encrypt stored Telegram sessions and preserve exports.
-- [ ] Replace browser-stored admin password with expiring tokens and timing-safe checks.
-- [ ] Validate support requests and escape Telegram message input.
-- [ ] Repair repository hygiene and retire the historical order-reset migration.
-- [ ] Test and deploy repairs; verify safe flows without real financial mutations.
+- [x] Make wallet order payments atomic and idempotent.
+- [x] Atomically reserve stock and protect repeated delivery.
+- [x] Make seller credits and withdrawal holds atomic and ledger-backed.
+- [x] Encrypt stored Telegram sessions and preserve exports; live counts show zero legacy plaintext sessions.
+- [x] Replace browser-stored admin password with expiring tokens and timing-safe checks; login verified in both panels.
+- [x] Validate support requests and escape Telegram message input; support hello/reply verified.
+- [ ] Repair repository hygiene: .gitignore is platform-protected and cannot be edited; reported archive was not present.
+- [ ] Retire historical order-reset migration: the migration file is platform-managed and edit was refused.
+- [x] Test and deploy repairs; verify safe flows without real financial mutations.
 - Request limits remain unchanged, as requested.
+- Independently hosted standalone origins must be configured in ADMIN_ALLOWED_ORIGINS; no external host URL was provided.
