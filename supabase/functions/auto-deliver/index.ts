@@ -118,6 +118,13 @@ Deno.serve(async (req) => {
 
     const { data: reservation, error: reserveError } = await supabase.rpc("reserve_order_inventory", { _order_id: orderId, _claim: claim });
     if (reserveError) throw new Error(reserveError.message);
+    if (reservation?.error === "insufficient_stock" && BOT_TOKEN) {
+      const { data: o } = await supabase.from("orders").select("customer_id, country, quantity").eq("order_id", orderId).maybeSingle();
+      if (o?.customer_id && !o.customer_id.startsWith("web_")) {
+        await sendTelegramMessage(BOT_TOKEN, o.customer_id,
+          `⚠️ *Order Update*\n\n🆔 Order: \`${orderId}\`\n🌍 ${o.country}\n\nYour payment is confirmed. We're currently restocking — only ${reservation.available}/${reservation.requested} accounts are available right now.\n\nYour order will be delivered as soon as stock arrives. We'll notify you! 🙏`);
+      }
+    }
     if (!reservation?.success) return new Response(JSON.stringify(reservation || { error: "Could not reserve stock" }), { status: reservation?.error === "insufficient_stock" ? 200 : 409, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     claimedOrderId = orderId;
     const order = reservation.order;
@@ -168,6 +175,7 @@ Deno.serve(async (req) => {
     // (Previously we uploaded to storage + marked delivered before sending, so any
     //  Telegram send error left the order flagged as "delivered" with no file sent.)
     let sentToCustomer = false;
+    let sendDefinitivelyRejected = false;
     let sendError: string | null = null;
     let sendAttempts = 0;
     if (isTgUser) {
@@ -189,14 +197,31 @@ Deno.serve(async (req) => {
         );
       } else {
         sendError = result.error || JSON.stringify(result.response);
+        // Explicit Telegram ok:false responses on every attempt mean nothing was accepted.
+        sendDefinitivelyRejected = result.error !== "delivery_unconfirmed" && (result.response as any)?.ok === false;
         console.error(`Telegram document send failed after ${result.attempts} attempts:`, sendError);
       }
     } else {
       sentToCustomer = true; // web users — no Telegram send needed
     }
 
+    if (!sentToCustomer && sendDefinitivelyRejected) {
+      // Telegram explicitly refused every attempt, so nothing was delivered: free the stock for a retry.
+      await supabase.rpc("release_rejected_delivery", { _order_id: orderId, _claim: claim });
+      claimedOrderId = null;
+      const ADMIN_BOT_TOKEN_REJ = Deno.env.get("ADMIN_BOT_TOKEN");
+      if (ADMIN_BOT_TOKEN_REJ && ADMIN_CHAT_ID) {
+        await sendTelegramMessage(ADMIN_BOT_TOKEN_REJ, ADMIN_CHAT_ID,
+          `⚠️ *Delivery rejected by Telegram*\n━━━━━━━━━━━━━━━\n🆔 \`${orderId}\`\n👤 \`${order.customer_id}\`\n\nNothing was sent. Stock was released — retry delivery once the customer can receive messages.`);
+      }
+      return new Response(JSON.stringify({ success: false, error: "telegram_send_rejected", retryable: true, attempts: sendAttempts }), {
+        status: 502,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
     if (!sentToCustomer) {
-      // Retain ownership after a send attempt: Telegram acceptance can be uncertain.
+      // Retain ownership after an ambiguous send attempt: Telegram acceptance can be uncertain.
       await supabase.from("orders").update({ delivery_state: "unconfirmed" }).eq("order_id", orderId).eq("delivery_claim", claim);
 
       if (isTgUser && progressMsgId) {
