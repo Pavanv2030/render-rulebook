@@ -11,10 +11,16 @@ interface Message {
 
 interface Props { t: (key: string) => string; }
 
-const getSessionId = () => {
-  let id = localStorage.getItem("support_session_id");
-  if (!id) { id = crypto.randomUUID(); localStorage.setItem("support_session_id", id); }
-  return id;
+const getSupportSession = async () => {
+  const saved = localStorage.getItem("support_session_v2");
+  if (saved) {
+    try { const session = JSON.parse(saved); if (session.sessionId && session.sessionToken) return session; } catch { /* Start a new authorized session. */ }
+  }
+  const { data, error } = await supabase.functions.invoke("support-chat", { body: { action: "start" } });
+  if (error || !data?.sessionToken) throw new Error("Could not start support chat");
+  localStorage.setItem("support_session_v2", JSON.stringify(data));
+  localStorage.removeItem("support_session_id");
+  return data;
 };
 
 const renderText = (text: string) => {
@@ -42,7 +48,14 @@ const ChatWidget = ({ t }: Props) => {
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
-  const sessionId = useRef(getSessionId());
+  const sessionRef = useRef<ReturnType<typeof getSupportSession> | null>(null);
+  const supportRequest = async (body: Record<string, unknown>) => {
+    sessionRef.current ||= getSupportSession();
+    const session = await sessionRef.current;
+    const result = await supabase.functions.invoke("support-chat", { body: { ...body, ...session } });
+    if (result.error) { localStorage.removeItem("support_session_v2"); sessionRef.current = null; }
+    return result;
+  };
   const pollingRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const scrollToBottom = useCallback(() => { messagesEndRef.current?.scrollIntoView({ behavior: "smooth" }); }, []);
@@ -54,9 +67,7 @@ const ChatWidget = ({ t }: Props) => {
     const seenIds = new Set<string>();
     const sync = async () => {
       try {
-        const { data } = await supabase.functions.invoke("support-chat", {
-          body: { sessionId: sessionId.current, action: "fetch" },
-        });
+        const { data } = await supportRequest({ action: "fetch" });
         if (!data?.messages) return;
         setMessages((prev) => {
           const hasOnlyWelcome = prev.length === 1 && prev[0].id === "welcome";
@@ -89,9 +100,7 @@ const ChatWidget = ({ t }: Props) => {
     setInput("");
     setIsLoading(true);
     try {
-      const { data, error } = await supabase.functions.invoke("support-chat", {
-        body: { message: text, sessionId: sessionId.current },
-      });
+      const { data, error } = await supportRequest({ message: text });
       if (error) throw error;
       const botMsg: Message = { id: crypto.randomUUID(), text: data.reply || "Something went wrong.", sender: "bot" };
       setMessages((prev) => [...prev, botMsg]);
@@ -167,7 +176,7 @@ const ChatWidget = ({ t }: Props) => {
 
             <form onSubmit={handleSubmit} className="p-3 border-t border-border bg-card/50 backdrop-blur-sm">
               <div className="flex gap-2">
-                <input type="text" value={input} onChange={(e) => setInput(e.target.value)} placeholder={t("chat.placeholder")} disabled={isLoading}
+                <input type="text" maxLength={2000} value={input} onChange={(e) => setInput(e.target.value)} placeholder={t("chat.placeholder")} disabled={isLoading}
                   className="flex-1 bg-secondary/50 border border-border rounded-xl px-4 py-2.5 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary/50 focus:border-primary/50 disabled:opacity-50 transition-all" />
                 <button type="submit" disabled={!input.trim() || isLoading} aria-label="Send message"
                   className="w-10 h-10 rounded-xl bg-primary text-primary-foreground flex items-center justify-center disabled:opacity-30 hover:shadow-[0_0_15px_hsl(var(--primary)/0.3)] transition-all">

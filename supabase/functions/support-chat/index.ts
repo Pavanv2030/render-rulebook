@@ -1,4 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { UUID_PATTERN, validChatMessage, issueToken, verifyToken } from "../_shared/security.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -73,7 +74,14 @@ Deno.serve(async (req) => {
   const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
 
   try {
-    const { message, sessionId, action } = await req.json();
+    const { message, sessionId, action, sessionToken } = await req.json();
+    if (action === "start") {
+      const freshId = crypto.randomUUID();
+      const token = await issueToken(Deno.env.get("SUPPORT_SESSION_SECRET") || "", "support", freshId, 60 * 60 * 24 * 30);
+      return new Response(JSON.stringify({ sessionId: freshId, sessionToken: token }), { headers: { ...corsHeaders, "Content-Type": "application/json", "Cache-Control": "no-store" } });
+    }
+    if (typeof sessionId !== "string" || !UUID_PATTERN.test(sessionId)) return new Response(JSON.stringify({ error: "Invalid session" }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+    if (typeof sessionToken !== "string" || !await verifyToken(sessionToken, Deno.env.get("SUPPORT_SESSION_SECRET") || "", "support", sessionId)) return new Response(JSON.stringify({ error: "Session authorization required" }), { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 
     // Action: fetch messages (for polling/initial load)
     if (action === "fetch") {
@@ -81,22 +89,23 @@ Deno.serve(async (req) => {
         .from("support_messages")
         .select("*")
         .eq("session_id", sessionId)
-        .order("created_at", { ascending: true });
-      return new Response(JSON.stringify({ messages: msgs || [] }), {
+        .order("created_at", { ascending: false }).limit(200);
+      return new Response(JSON.stringify({ messages: (msgs || []).reverse() }), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
 
-    if (!message || !sessionId) {
+    if (!validChatMessage(message) || (action && action !== "send")) {
       return new Response(JSON.stringify({ error: "message and sessionId required" }), {
         status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
 
     // Save user message
-    await supabase.from("support_messages").insert({
+    const { error: saveError } = await supabase.from("support_messages").insert({
       session_id: sessionId, sender: "user", message,
     });
+    if (saveError) throw new Error("Could not save support message");
 
     // Check FAQ
     const faqAnswer = findFaqAnswer(message);
@@ -118,10 +127,10 @@ Deno.serve(async (req) => {
 
     if (ADMIN_BOT_TOKEN && ADMIN_CHAT_ID) {
       const adminText =
-        `💬 *NEW SUPPORT MESSAGE (Web)*\n\n` +
-        `🆔 Session: \`${sessionId.slice(0, 8)}...\`\n` +
+        `💬 NEW SUPPORT MESSAGE (Web)\n\n` +
+        `🆔 Session: ${sessionId.slice(0, 8)}...\n` +
         `💬 Message: ${message}\n\n` +
-        `Reply with:\n\`/reply ${sessionId} Your reply here\``;
+        `Reply with:\n/reply ${sessionId} Your reply here`;
 
       await fetch(`https://api.telegram.org/bot${ADMIN_BOT_TOKEN}/sendMessage`, {
         method: "POST",
@@ -129,7 +138,6 @@ Deno.serve(async (req) => {
         body: JSON.stringify({
           chat_id: ADMIN_CHAT_ID,
           text: adminText,
-          parse_mode: "Markdown",
         }),
       });
     }

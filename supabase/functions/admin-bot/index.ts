@@ -1,4 +1,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { decryptSession } from "../_shared/session-crypto.ts";
+import { escapeTelegram } from "../_shared/security.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -1137,7 +1139,7 @@ Deno.serve(async (req) => {
     if (text.toLowerCase().startsWith("/submissions") || input === "/submissions") {
       const parts = text.split(/\s+/);
       const filter = parts[1]?.toLowerCase();
-      let q = supabase.from("account_submissions").select("*").order("created_at", { ascending: false }).limit(20);
+      let q = supabase.from("account_submissions").select("id,status,country_code,service,phone_number,price_inr,exported").order("created_at", { ascending: false }).limit(20);
       if (filter && ["pending", "approved", "rejected"].includes(filter)) q = q.eq("status", filter);
       const { data } = await q;
       if (!data?.length) { await sendMsg(BOT_TOKEN, chatId, "📭 No submissions."); return new Response(JSON.stringify({ ok: true }), { headers: corsHeaders }); }
@@ -1155,23 +1157,18 @@ Deno.serve(async (req) => {
       if (parts.length < 2) { await sendMsg(BOT_TOKEN, chatId, "Usage: `/rejectsub <subId8> <reason>`"); return new Response(JSON.stringify({ ok: true }), { headers: corsHeaders }); }
       const idPrefix = parts[1];
       const reason = parts.slice(2).join(" ") || "Invalid";
-      const { data: subs } = await supabase.from("account_submissions").select("*").like("id", `${idPrefix}%`).limit(1);
+      if (!/^[0-9a-f-]{8,36}$/i.test(idPrefix)) { await sendMsg(BOT_TOKEN, chatId, "❌ Invalid submission ID."); return new Response(JSON.stringify({ ok: true }), { headers: corsHeaders }); }
+      const { data: candidates } = await supabase.from("account_submissions").select("id,seller_telegram_id,phone_number,price_inr,status,credited_at").order("id");
+      const subs = (candidates || []).filter((row: any) => row.id.startsWith(idPrefix));
+      if (subs.length > 1) { await sendMsg(BOT_TOKEN, chatId, "❌ Use the full submission ID."); return new Response(JSON.stringify({ ok: true }), { headers: corsHeaders }); }
       const sub = subs?.[0];
       if (!sub) { await sendMsg(BOT_TOKEN, chatId, "❌ Not found."); return new Response(JSON.stringify({ ok: true }), { headers: corsHeaders }); }
       if (sub.status === "rejected") { await sendMsg(BOT_TOKEN, chatId, "Already rejected."); return new Response(JSON.stringify({ ok: true }), { headers: corsHeaders }); }
-      // Refund if previously credited
-      if (sub.status === "approved" && sub.credited_at) {
-        const { data: w } = await supabase.from("customer_wallets").select("*").eq("telegram_id", sub.seller_telegram_id).maybeSingle();
-        if (w) {
-          const newBal = Math.max(0, Number(w.balance_inr) - Number(sub.price_inr));
-          const newEarn = Math.max(0, Number(w.total_earned) - Number(sub.price_inr));
-          await supabase.from("customer_wallets").update({ balance_inr: newBal, total_earned: newEarn, updated_at: new Date().toISOString() }).eq("telegram_id", sub.seller_telegram_id);
-        }
-      }
-      await supabase.from("account_submissions").update({ status: "rejected", notes: reason }).eq("id", sub.id);
+      const { error: reverseError } = await supabase.rpc("reject_seller_submission", { _id: sub.id, _reason: reason });
+      if (reverseError) { await sendMsg(BOT_TOKEN, chatId, "❌ Reversal failed or already processed. Check the seller balance."); return new Response(JSON.stringify({ ok: true }), { headers: corsHeaders }); }
       if (CUSTOMER_BOT_TOKEN) {
         await sendToCustomer(CUSTOMER_BOT_TOKEN, sub.seller_telegram_id,
-          `❌ *Submission Rejected*\n\n📱 \`${sub.phone_number}\`\nReason: ${reason}\n\n${SYMBOL}${sub.price_inr} has been deducted from your wallet.`,
+          `❌ *Submission Rejected*\n\n📱 \`${sub.phone_number}\`\nReason: ${escapeTelegram(reason)}\n\n${SYMBOL}${sub.price_inr} has been deducted from your wallet.`,
           { parseMode: "Markdown" });
       }
       await sendMsg(BOT_TOKEN, chatId, `✅ Rejected \`${sub.id.slice(0,8)}\` and refunded.`);
@@ -1194,7 +1191,7 @@ Deno.serve(async (req) => {
       const summary: string[] = [`# Export ${cc}/${svc} — ${rows.length} accounts`, ""];
       for (const r of rows) {
         const safe = r.phone_number.replace(/\+/g, "").replace(/[^\d]/g, "");
-        files[`${safe}.session`] = strToU8(r.session_string || "");
+        files[`${safe}.session`] = strToU8(await decryptSession(r.session_string || "", `account_submissions:${r.seller_telegram_id}`));
         files[`${safe}.txt`] = strToU8(`Phone: ${r.phone_number}\nCountry: ${r.country_code}\nService: ${r.service}\nSeller: ${r.seller_telegram_id} (@${r.seller_username || "?"})\nSubmitted: ${r.created_at}\n`);
         summary.push(`- ${r.phone_number}`);
       }
@@ -1221,7 +1218,7 @@ Deno.serve(async (req) => {
       if (!data?.length) { await sendMsg(BOT_TOKEN, chatId, "✅ No pending withdrawals!"); return new Response(JSON.stringify({ ok: true }), { headers: corsHeaders }); }
       for (const w of data) {
         await sendMsg(BOT_TOKEN, chatId,
-          `📤 \`${w.id.slice(0,8)}\`\n👤 \`${w.telegram_id}\`\n💰 ${SYMBOL}${w.amount_inr}\n💳 ${w.method.toUpperCase()}\n📍 \`${w.payout_address}\``,
+          `📤 \`${w.id.slice(0,8)}\`\n👤 \`${w.telegram_id}\`\n💰 ${SYMBOL}${w.amount_inr}\n💳 ${w.method.toUpperCase()}\n📍 ${escapeTelegram(w.payout_address)}`,
           { inline_keyboard: [[
             { text: "✅ Mark Paid", callback_data: `wd_paid_${w.id}` },
             { text: "❌ Reject", callback_data: `wd_reject_${w.id}` },
@@ -1236,27 +1233,12 @@ Deno.serve(async (req) => {
       const { data: w } = await supabase.from("withdrawal_requests").select("*").eq("id", id).maybeSingle();
       if (!w) { await sendMsg(BOT_TOKEN, chatId, "❌ Not found."); return new Response(JSON.stringify({ ok: true }), { headers: corsHeaders }); }
       if (w.status !== "pending") { await sendMsg(BOT_TOKEN, chatId, `Already ${w.status}.`); return new Response(JSON.stringify({ ok: true }), { headers: corsHeaders }); }
+      const { error: resolveError } = await supabase.rpc("resolve_seller_withdrawal", { _id: id, _paid: isPaid });
+      if (resolveError) { await sendMsg(BOT_TOKEN, chatId, "❌ Withdrawal already processed or could not be resolved."); return new Response(JSON.stringify({ ok: true }), { headers: corsHeaders }); }
       if (isPaid) {
-        const { data: wallet } = await supabase.from("customer_wallets").select("*").eq("telegram_id", w.telegram_id).maybeSingle();
-        if (wallet) {
-          await supabase.from("customer_wallets").update({
-            total_withdrawn: Number(wallet.total_withdrawn) + Number(w.amount_inr),
-            updated_at: new Date().toISOString(),
-          }).eq("telegram_id", w.telegram_id);
-        }
-        await supabase.from("withdrawal_requests").update({ status: "paid", resolved_at: new Date().toISOString() }).eq("id", id);
-        if (CUSTOMER_BOT_TOKEN) await sendToCustomer(CUSTOMER_BOT_TOKEN, w.telegram_id, `✅ *Withdrawal paid!*\n\n${SYMBOL}${w.amount_inr} sent to your ${w.method.toUpperCase()}: \`${w.payout_address}\``, { parseMode: "Markdown" });
+        if (CUSTOMER_BOT_TOKEN) await sendToCustomer(CUSTOMER_BOT_TOKEN, w.telegram_id, `✅ *Withdrawal paid!*\n\n${SYMBOL}${w.amount_inr} sent to your ${w.method.toUpperCase()}: ${escapeTelegram(w.payout_address)}`, { parseMode: "Markdown" });
         await sendMsg(BOT_TOKEN, chatId, `✅ Marked paid: \`${id.slice(0,8)}\``);
       } else {
-        // Refund
-        const { data: wallet } = await supabase.from("customer_wallets").select("*").eq("telegram_id", w.telegram_id).maybeSingle();
-        if (wallet) {
-          await supabase.from("customer_wallets").update({
-            balance_inr: Number(wallet.balance_inr) + Number(w.amount_inr),
-            updated_at: new Date().toISOString(),
-          }).eq("telegram_id", w.telegram_id);
-        }
-        await supabase.from("withdrawal_requests").update({ status: "rejected", resolved_at: new Date().toISOString() }).eq("id", id);
         if (CUSTOMER_BOT_TOKEN) await sendToCustomer(CUSTOMER_BOT_TOKEN, w.telegram_id, `❌ *Withdrawal rejected.*\n\n${SYMBOL}${w.amount_inr} returned to your wallet.`, { parseMode: "Markdown" });
         await sendMsg(BOT_TOKEN, chatId, `↩️ Refunded: \`${id.slice(0,8)}\``);
       }
@@ -1331,7 +1313,7 @@ Deno.serve(async (req) => {
       for (const tu of list) {
         const sym = tu.currency === "INR" ? SYMBOL : "$";
         await sendMsg(BOT_TOKEN, chatId,
-          `💰 *Top-up* \`${tu.id.slice(0,8)}\`\n👤 \`${tu.telegram_id}\`\n💵 ${sym}${Number(tu.amount).toFixed(2)} ${tu.currency}\n💳 ${tu.payment_method.toUpperCase()}\n${tu.proof_text ? `🔖 \`${tu.proof_text}\`\n` : ""}`,
+          `💰 *Top-up* \`${tu.id.slice(0,8)}\`\n👤 \`${tu.telegram_id}\`\n💵 ${sym}${Number(tu.amount).toFixed(2)} ${tu.currency}\n💳 ${tu.payment_method.toUpperCase()}\n${tu.proof_text ? `🔖 ${escapeTelegram(tu.proof_text)}\n` : ""}`,
           { inline_keyboard: [[
             { text: "✅ Approve", callback_data: `topup_approve_${tu.id}` },
             { text: "❌ Reject", callback_data: `topup_reject_${tu.id}` },
