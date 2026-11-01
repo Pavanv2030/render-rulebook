@@ -1,5 +1,7 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { Helmet } from "react-helmet-async";
+import { Button } from "@/components/ui/button";
+import { createInventoryZip, saveInventoryZip } from "@/lib/inventory-zip";
 
 const AdminHelmet = () => (
   <Helmet>
@@ -96,6 +98,8 @@ const Admin = () => {
   const [invFilterStatus, setInvFilterStatus] = useState("available");
   const [selectedInvIds, setSelectedInvIds] = useState<Set<string>>(new Set());
   const [deletingInv, setDeletingInv] = useState(false);
+  const [zipProgress, setZipProgress] = useState<{ completed: number; total: number } | null>(null);
+  const [readyZip, setReadyZip] = useState<{ blob: Blob; filename: string } | null>(null);
   const [broadcastMsg, setBroadcastMsg] = useState("");
   const [broadcasting, setBroadcasting] = useState(false);
   const [viewingCustomerOrders, setViewingCustomerOrders] = useState<string | null>(null);
@@ -197,7 +201,11 @@ const Admin = () => {
     if (!adminKey) return;
     try {
       const result = await apiFetch(`${baseUrl}/admin-api?action=inventory_list&country=${invFilterCountry}&type=${invFilterType}&inv_status=${invFilterStatus}`);
-      if (!result.error) setInventoryList(result.inventory || []);
+      if (!result.error) {
+        const items: InventoryItem[] = result.inventory || [];
+        setInventoryList(items);
+        setSelectedInvIds(previous => new Set([...previous].filter(id => items.some(item => item.id === id))));
+      }
     } catch {}
   }, [adminKey, apiFetch, baseUrl, invFilterCountry, invFilterType, invFilterStatus]);
 
@@ -284,6 +292,24 @@ const Admin = () => {
       if (result.error) throw new Error(result.error);
       setSuccessMsg("✅ Pricing updated successfully!"); setEditingPricing({}); fetchPricing();
     } catch (err: any) { if (err.message !== "Unauthorized") setError(err.message); } finally { setSavingPricing(false); }
+  };
+
+  const downloadSelectedInventory = async () => {
+    const files = inventoryList.filter(item => selectedInvIds.has(item.id));
+    if (!files.length || zipProgress) return;
+    setZipProgress({ completed: 0, total: files.length }); setReadyZip(null); setError(""); setSuccessMsg("");
+    try {
+      const blob = await createInventoryZip(files, async filePath => {
+        const result = await apiFetch(`${baseUrl}/admin-api`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "get_download_url", filePath }) });
+        if (result.error || !result.url) throw new Error(result.error || "Could not access a selected file.");
+        return result.url;
+      }, (completed, total) => setZipProgress({ completed, total }));
+      const filename = `sessions-${files.length}-${new Date().toISOString().slice(0, 10)}.zip`;
+      setReadyZip({ blob, filename });
+      if (!matchMedia("(pointer: coarse)").matches) saveInventoryZip(blob, filename);
+      setSuccessMsg(`ZIP ready: ${files.length} session files. Inventory unchanged.`);
+    } catch (err: unknown) { setError(err instanceof Error ? err.message : "ZIP download failed. Please try again."); }
+    finally { setZipProgress(null); }
   };
 
   const deleteSelectedInventory = async () => {
@@ -883,11 +909,17 @@ const Admin = () => {
                   <option value="all">All</option>
                 </select>
                 {selectedInvIds.size > 0 && (
-                  <button onClick={deleteSelectedInventory} disabled={deletingInv}
-                    className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-destructive/20 text-destructive hover:bg-destructive/30 text-xs font-medium ml-auto">
-                    <Trash2 className="w-3.5 h-3.5" /> {deletingInv ? "Deleting..." : `Delete ${selectedInvIds.size} selected`}
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2 ml-auto">
+                    <span className="text-xs text-muted-foreground" aria-live="polite">{selectedInvIds.size} selected</span>
+                    <Button size="sm" onClick={downloadSelectedInventory} disabled={!!zipProgress || deletingInv} className="text-xs">
+                      <Download /> {zipProgress ? `Preparing ${zipProgress.completed}/${zipProgress.total}…` : "Download as ZIP"}
+                    </Button>
+                    <Button size="sm" variant="destructive" onClick={deleteSelectedInventory} disabled={deletingInv || !!zipProgress} className="text-xs">
+                      <Trash2 /> {deletingInv ? "Deleting..." : `Delete ${selectedInvIds.size} selected`}
+                    </Button>
+                  </div>
                 )}
+                {readyZip && <Button size="sm" variant="outline" onClick={() => saveInventoryZip(readyZip.blob, readyZip.filename)} className="text-xs"><Download /> Save ZIP</Button>}
               </div>
               <div className="overflow-x-auto max-h-96 overflow-y-auto">
                 <table className="w-full text-xs">
