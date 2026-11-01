@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useMemo } from "react";
 import { Helmet } from "react-helmet-async";
 import { Button } from "@/components/ui/button";
 import { createInventoryZip, saveInventoryZip } from "@/lib/inventory-zip";
+import RazorpayPayments from "@/components/RazorpayPayments";
 
 const AdminHelmet = () => (
   <Helmet>
@@ -62,7 +63,7 @@ interface CryptoWallet { id: string; coin_name: string; coin_symbol: string; net
 
 interface UpiWallet { id: string; upi_id: string; display_name: string; qr_image_path: string; is_active: boolean; created_at: string; updated_at: string; }
 
-type TabType = "dashboard" | "orders" | "inventory" | "customers" | "pricing" | "crypto" | "upi" | "wallets" | "broadcast";
+type TabType = "dashboard" | "orders" | "inventory" | "customers" | "pricing" | "crypto" | "upi" | "wallets" | "broadcast" | "razorpay";
 
 interface TopupRow { id: string; telegram_id: string; username: string | null; amount: number; currency: string; payment_method: string; proof_text: string | null; source: string; status: string; created_at: string; admin_notes: string | null; }
 interface WalletTx { id: string; telegram_id: string; currency: string; amount: number; type: string; note: string | null; created_at: string; }
@@ -554,6 +555,7 @@ const Admin = () => {
     { key: "pricing", label: "Pricing", icon: <DollarSign className="w-4 h-4" /> },
     { key: "crypto", label: "Crypto", icon: <Wallet className="w-4 h-4" /> },
     { key: "upi", label: "UPI", icon: <IndianRupee className="w-4 h-4" /> },
+    { key: "razorpay", label: "Razorpay", icon: <HistoryPaymentIcon /> },
     { key: "wallets", label: "Wallets", icon: <Wallet className="w-4 h-4" /> },
     { key: "broadcast", label: "Broadcast", icon: <Megaphone className="w-4 h-4" /> },
   ];
@@ -615,6 +617,7 @@ const Admin = () => {
           ))}
         </div>
 
+        {activeTab === "razorpay" && <RazorpayPayments apiFetch={apiFetch} baseUrl={baseUrl} />}
         {/* ==================== DASHBOARD TAB ==================== */}
         {activeTab === "dashboard" && dashboard && (
           <div className="space-y-6">
