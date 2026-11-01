@@ -6,7 +6,7 @@ type Payment = { razorpay_order_id: string; razorpay_payment_id: string | null; 
 type Event = { id: string; created_at: string; source: string; event_type: string; outcome: string; message: string; provider_id: string | null; payment_id: string | null };
 type Report = { payments: Payment[]; total: number; page: number; page_size: number; totals: Record<string, number>; unmatched: number; refreshed_at: string };
 const labels: Record<string, string> = { created: "Pending / unchecked", paid: "Paid", failed: "Failed", expired: "Expired", not_paid: "Not paid", delivered: "Delivered", credited: "Wallet credited", order_missing: "Order unavailable", awaiting_delivery: "Awaiting delivery", credit_unconfirmed: "Credit unconfirmed", failed_attempt: "Failed attempt", amount_mismatch: "Amount mismatch", captured: "Captured", authorized: "Authorized", pending: "Pending", unknown: "Unconfirmed" };
-const text = (value: string) => labels[value] || value.replaceAll("_", " ");
+const text = (value: string) => labels[value] || value.replace(/_/g, " ");
 const time = (value: string | null) => value ? new Date(value).toLocaleString() : "—";
 const field = "h-10 rounded-md border border-input bg-background px-3 text-sm text-foreground min-w-0";
 
