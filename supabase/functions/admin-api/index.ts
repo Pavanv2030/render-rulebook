@@ -1,4 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { razorpayAdmin } from "./razorpay.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -47,6 +48,8 @@ Deno.serve(async (req) => {
   try {
     const url = new URL(req.url);
     const action = url.searchParams.get("action");
+    const paymentResponse = await razorpayAdmin(req, supabase, corsHeaders);
+    if (paymentResponse) return paymentResponse;
 
     // ========== GET ACTIONS ==========
 
