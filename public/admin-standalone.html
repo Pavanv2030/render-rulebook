@@ -97,6 +97,8 @@
     .upload-area:hover { border-color: rgba(0,210,190,0.5); color: var(--fg); }
     .upload-area input { display: none; }
 
+    .wallet-dialog { background:var(--card);color:var(--fg);border:1px solid var(--border);border-radius:8px;padding:1.25rem;margin:auto;width:min(800px,90vw);max-height:85vh;overflow:auto; }
+    .paging { display:flex;flex-wrap:wrap;gap:0.75rem;align-items:center;justify-content:space-between;padding:0.75rem 0;color:var(--muted);font-size:0.75rem; }
     .hidden { display: none !important; }
 
     .pricing-edit-card { background: var(--secondary); border-radius: var(--radius); padding: 1rem; }
@@ -140,6 +142,7 @@
     <button class="tab" data-tab="crypto">🪙 Crypto</button>
     <button class="tab" data-tab="upi">💳 UPI</button>
     <button class="tab" data-tab="autopay">⚡ Auto-Pay Log</button>
+    <button class="tab" data-tab="wallets">💼 Wallets</button>
     <button class="tab" data-tab="broadcast">📢 Broadcast</button>
   </div>
 
@@ -158,7 +161,7 @@
       <table>
         <thead><tr><th>Order ID</th><th>Customer</th><th>Country</th><th>Type</th><th>Qty</th><th>Amount</th><th>Status</th><th>Date</th><th>Actions</th></tr></thead>
         <tbody id="ordersTableBody"></tbody>
-      </table>
+      </table><div id="ordersPaging"></div>
     </div>
   </div>
 
@@ -188,7 +191,7 @@
         <table>
           <thead><tr><th><input type="checkbox" id="selectAllInv" /></th><th>File</th><th>Country</th><th>Type</th><th>Status</th><th>Order</th><th>Date</th></tr></thead>
           <tbody id="invTableBody"></tbody>
-        </table>
+        </table><div id="inventoryPaging"></div>
       </div>
     </div>
   </div>
@@ -197,10 +200,12 @@
   <div id="tab-customers" class="tab-content hidden">
     <div class="card glass overflow-x">
       <div class="card-title">👥 All Customers</div>
+      <input id="customerSearch" class="input" aria-label="Search customers" placeholder="Search username, name, ID" onchange="pages.customers=1;fetchCustomers()">
+      <dialog id="customerDetail" class="wallet-dialog"><button class="btn btn-secondary" onclick="document.getElementById('customerDetail').close()">Close</button><div id="customerDetailBody"></div></dialog>
       <table>
-        <thead><tr><th>Username</th><th>Name</th><th>Telegram ID</th><th>Orders</th><th>Delivered</th><th>Total Spent</th><th>Joined</th></tr></thead>
+        <thead><tr><th>Username</th><th>Name</th><th>Telegram ID</th><th>Orders</th><th>Delivered</th><th>Total Spent</th><th>Joined</th><th>Status</th><th>Actions</th></tr></thead>
         <tbody id="customersTableBody"></tbody>
-      </table>
+      </table><div id="customersPaging"></div>
     </div>
   </div>
 
@@ -283,11 +288,21 @@
     </div>
   </div>
 
+  <div id="tab-wallets" class="tab-content hidden">
+    <h2>Wallets</h2>
+    <label class="input-label">Top-up status</label><select class="input" id="topupFilter" onchange="pages.topups=1;fetchTopups()"><option value="pending">Pending</option><option value="approved">Approved</option><option value="rejected">Rejected</option><option value="all">All</option></select>
+    <div class="overflow-x" id="topupList"></div><div id="topupsPaging"></div>
+    <div class="grid-2">
+      <form id="adjustForm"><h3>Manual Credit / Debit</h3><label class="input-label">Customer ID or username</label><input id="adjustUser" class="input" required><label class="input-label">Currency</label><select id="adjustCurrency" class="input"><option>INR</option><option>USDT</option></select><label class="input-label">Amount (+ credit / − debit)</label><input id="adjustDelta" type="number" step="0.01" class="input" required><label class="input-label">Note</label><input id="adjustNote" class="input"><button class="btn btn-primary" id="adjustBtn" type="submit">Save adjustment</button></form>
+      <div><h3>Wallet Lookup</h3><form id="lookupForm"><label class="input-label">Customer ID or username</label><input id="walletLookup" class="input" required><button class="btn btn-secondary" type="submit">Search wallet</button></form><div id="walletDetail"></div></div>
+    </div>
+  </div>
+
   <!-- BROADCAST -->
   <div id="tab-broadcast" class="tab-content hidden">
     <div class="card glass" style="max-width:700px;">
       <div class="card-title">📢 Broadcast Message</div>
-      <p style="font-size:0.75rem;color:var(--muted);margin-bottom:1rem;">Send a message to ALL customers via Telegram. Supports Markdown.</p>
+      <p style="font-size:0.75rem;color:var(--muted);margin-bottom:1rem;">Send a message to ALL customers via Telegram. Plain text messages.</p>
       <textarea id="broadcastMsg" class="input" rows="6" placeholder="Type your announcement here..." style="margin-bottom:1rem;"></textarea>
       <div style="display:flex;align-items:center;justify-content:space-between;">
         <span style="font-size:0.75rem;color:var(--muted);" id="broadcastCount">? customers will receive this</span>
@@ -333,6 +348,11 @@ let statusFilter = "all";
 let editingPricing = {};
 let selectedInvIds = new Set();
 let zipBusy = false, readyZip = null;
+const pages = {orders:1,customers:1,inventory:1,topups:1};
+const totals = {orders:0,customers:0,inventory:0,topups:0};
+let statusCounts = {}, topups = [], customerDetailId = null;
+const requestVersions = {};
+
 
 // ===================== API =====================
 async function apiFetch(endpoint, options = {}) {
@@ -340,7 +360,7 @@ async function apiFetch(endpoint, options = {}) {
     ...options,
     headers: { "x-admin-key": adminKey, "apikey": CONFIG.API_KEY, ...(options.headers || {}) },
   });
-  if (res.status === 401) { logout(); showError("Invalid admin password"); throw new Error("Unauthorized"); }
+  if (res.status === 401) { logout(); document.getElementById("loginError").textContent="Invalid admin password";document.getElementById("loginError").classList.remove("hidden"); throw new Error("Unauthorized"); }
   return res.json();
 }
 
@@ -380,49 +400,53 @@ document.getElementById("tabsContainer").addEventListener("click", (e) => {
   }
 });
 
-function loadTabData(tab) {
-  if (tab === "customers") fetchCustomers();
-  if (tab === "pricing") fetchPricing();
-  if (tab === "crypto") fetchCryptoWallets();
-  if (tab === "upi") fetchUpiWallets();
-  if (tab === "inventory") { fetchInventoryList(); fetchInventoryStats(); }
-  if (tab === "autopay") fetchRazorpayPayments();
+async function loadTabData(tab) {
+  if(tab==='dashboard') return fetchDashboard();
+  if(tab==='orders') return fetchOrders();
+  if(tab==='customers') return Promise.all([fetchCustomers(), ...(customerDetailId && document.getElementById('customerDetail').open ? [viewCustomerOrders(customerDetailId)] : [])]);
+  if(tab==='pricing') return fetchPricing();
+  if(tab==='crypto') return fetchCryptoWallets();
+  if(tab==='upi') return fetchUpiWallets();
+  if(tab==='inventory') return Promise.all([fetchInventoryList(),fetchInventoryStats()]);
+  if(tab==='autopay') return fetchRazorpayPayments();
+  if(tab==='wallets') return Promise.all([fetchTopups(),...(document.getElementById('walletLookup').value.trim()?[lookupWallet()]:[])]);
+  if(tab==='broadcast') return fetchAudience();
 }
 
 // ===================== DATA FETCHING =====================
 async function fetchDashboard() {
-  try { const result = await apiFetch(`${BASE_URL}/admin-api?action=dashboard`); if (!result.error) { dashboard = result; renderDashboard(); } } catch {}
+  try { const result = await apiFetch(`${BASE_URL}/admin-api?action=dashboard`); if (result.error) throw new Error(result.error); if (!result.error) { dashboard = result; renderDashboard(); } } catch(e) { showError(e.message || "Could not refresh this view"); }
 }
 
 async function fetchOrders() {
-  try { const result = await apiFetch(`${BASE_URL}/admin-api?action=orders&status=${statusFilter}`); if (!result.error) { orders = result.orders || []; renderOrders(); } } catch {}
+  try { const result = await apiFetch(`${BASE_URL}/admin-api?action=orders&status=${statusFilter}&page=${pages.orders}`); if (result.error) throw new Error(result.error); if (!result.error) { orders = result.orders || [];totals.orders=result.total||0;statusCounts=result.statusCounts||{}; renderOrders();renderPaging("orders"); } } catch(e) { showError(e.message || "Could not refresh this view"); }
 }
 
 async function fetchInventoryStats() {
-  try { const result = await apiFetch(`${BASE_URL}/upload-master?action=inventory`); if (!result.error) { inventoryStats = result.stats || null; renderInventoryOverview(); } } catch {}
+  try { const result = await apiFetch(`${BASE_URL}/upload-master?action=inventory`); if (result.error) throw new Error(result.error); if (!result.error) { inventoryStats = result.stats || null; renderInventoryOverview(); } } catch(e) { showError(e.message || "Could not refresh this view"); }
 }
 
 async function fetchInventoryList() {
   const country = document.getElementById("invFilterCountry")?.value || "all";
   const type = document.getElementById("invFilterType")?.value || "all";
   const status = document.getElementById("invFilterStatus")?.value || "available";
-  try { const result = await apiFetch(`${BASE_URL}/admin-api?action=inventory_list&country=${country}&type=${type}&inv_status=${status}`); if (!result.error) { inventoryList = result.inventory || []; selectedInvIds.clear(); renderInventoryList(); } } catch {}
+  try { const result = await apiFetch(`${BASE_URL}/admin-api?action=inventory_list&country=${country}&type=${type}&inv_status=${status}&page=${pages.inventory}`); if (result.error) throw new Error(result.error); if (!result.error) { inventoryList = result.inventory || [];totals.inventory=result.total||0; selectedInvIds.clear(); renderInventoryList();renderPaging("inventory"); } } catch(e) { showError(e.message || "Could not refresh this view"); }
 }
 
 async function fetchCustomers() {
-  try { const result = await apiFetch(`${BASE_URL}/admin-api?action=customers`); if (!result.error) { customers = result.customers || []; customerStats = result.customerStats || {}; renderCustomers(); } } catch {}
+  try { const result = await apiFetch(`${BASE_URL}/admin-api?action=customers&page=${pages.customers}&search=${encodeURIComponent(document.getElementById("customerSearch").value)}`); if (result.error) throw new Error(result.error); if (!result.error) { customers = result.customers || []; customerStats = result.customerStats || {};totals.customers=result.total||0; renderCustomers();renderPaging("customers"); } } catch(e) { showError(e.message || "Could not refresh this view"); }
 }
 
 async function fetchPricing() {
-  try { const result = await apiFetch(`${BASE_URL}/admin-api?action=pricing`); if (!result.error) { pricing = result.pricing || []; editingPricing = {}; renderPricing(); populateCountrySelects(); } } catch {}
+  try { const result = await apiFetch(`${BASE_URL}/admin-api?action=pricing`); if (result.error) throw new Error(result.error); if (!result.error) { pricing = result.pricing || []; editingPricing = {}; renderPricing(); populateCountrySelects(); } } catch(e) { showError(e.message || "Could not refresh this view"); }
 }
 
 async function fetchCryptoWallets() {
-  try { const result = await apiFetch(`${BASE_URL}/admin-api?action=crypto_wallets`); if (!result.error) { cryptoWallets = result.wallets || []; renderCryptoWallets(); } } catch {}
+  try { const result = await apiFetch(`${BASE_URL}/admin-api?action=crypto_wallets`); if (result.error) throw new Error(result.error); if (!result.error) { cryptoWallets = result.wallets || []; renderCryptoWallets(); } } catch(e) { showError(e.message || "Could not refresh this view"); }
 }
 
 async function fetchUpiWallets() {
-  try { const result = await apiFetch(`${BASE_URL}/admin-api?action=upi_wallets`); if (!result.error) { upiWallets = result.wallets || []; renderUpiWallets(); } } catch {}
+  try { const result = await apiFetch(`${BASE_URL}/admin-api?action=upi_wallets`); if (result.error) throw new Error(result.error); if (!result.error) { upiWallets = result.wallets || []; renderUpiWallets(); } } catch(e) { showError(e.message || "Could not refresh this view"); }
 }
 
 let rzpPage = 1;
@@ -471,7 +495,9 @@ async function recheckRzp(id,button) {
 
 
 async function refreshAll() {
-  fetchDashboard(); fetchOrders(); fetchInventoryStats(); fetchPricing(); fetchRazorpayPayments();
+  const button=document.getElementById("refreshBtn");button.disabled=true;
+  try { await Promise.all([fetchDashboard(),fetchPricing()]);await loadTabData(currentTab); }
+  finally {button.disabled=false;}
 }
 
 // ===================== RENDER: DASHBOARD =====================
@@ -517,9 +543,9 @@ function renderDashboard() {
 
 // ===================== RENDER: ORDERS =====================
 function renderOrders() {
-  const statuses = ["all", "pending", "payment_received", "delivered", "rejected", "cancelled"];
+  const statuses = ["all", "pending", "payment_received", "approved", "delivered", "rejected", "cancelled"];
   document.getElementById("statusFilters").innerHTML = statuses.map(s => {
-    const count = s === "all" ? "" : ` (${orders.filter(o => o.status === s).length})`;
+    const count = s === "all" ? "" : ` (${statusCounts[s] || 0})`;
     return `<button class="btn btn-sm ${statusFilter === s ? 'btn-primary' : 'btn-secondary'}" onclick="setStatusFilter('${s}')">${s === "all" ? "All" : s.replace("_", " ")}${count}</button>`;
   }).join("");
 
@@ -558,7 +584,7 @@ function renderOrders() {
       }).join("");
 }
 
-function setStatusFilter(s) { statusFilter = s; renderOrders(); }
+function setStatusFilter(s) { statusFilter = s; pages.orders=1; fetchOrders(); }
 
 // ===================== ORDER ACTIONS =====================
 async function approvePayment(orderId) {
@@ -623,7 +649,7 @@ document.getElementById("masterUploadInput").addEventListener("change", async fu
 });
 
 ["invFilterCountry", "invFilterType", "invFilterStatus"].forEach(id => {
-  document.getElementById(id).addEventListener("change", fetchInventoryList);
+  document.getElementById(id).addEventListener("change", () => {pages.inventory=1;fetchInventoryList();});
 });
 
 document.getElementById("selectAllInv").addEventListener("change", function () {
@@ -728,20 +754,81 @@ async function deleteSelectedInventory() {
 // ===================== CUSTOMERS =====================
 function renderCustomers() {
   document.getElementById("customersTableBody").innerHTML = customers.length === 0
-    ? '<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:3rem;">No customers found</td></tr>'
+    ? '<tr><td colspan="9" style="text-align:center;color:var(--muted);padding:3rem;">No customers found</td></tr>'
     : customers.map(c => {
         const stats = customerStats[c.telegram_id] || { total_orders: 0, total_spent: 0, delivered: 0 };
         return `<tr>
-          <td style="color:var(--primary);">@${c.username || "—"}</td>
-          <td>${c.first_name || "—"}</td>
+          <td style="color:var(--primary);">@${rzpEscape(c.username || "—")}</td>
+          <td>${rzpEscape(c.first_name || "—")}</td>
           <td class="mono" style="font-size:0.75rem;color:var(--muted);">${c.telegram_id}</td>
           <td>${stats.total_orders}</td>
           <td style="color:var(--success);">${stats.delivered}</td>
           <td style="font-weight:500;">₹${stats.total_spent.toLocaleString()}</td>
           <td style="font-size:0.75rem;color:var(--muted);">${new Date(c.created_at).toLocaleDateString()}</td>
+          <td>${c.is_blocked?'Blocked':'Active'}</td>
+          <td><button class="btn btn-secondary customer-orders" data-id="${rzpEscape(c.telegram_id)}">Orders</button><button class="btn btn-secondary customer-message" data-id="${rzpEscape(c.telegram_id)}">Message</button><button class="btn btn-danger customer-block" data-id="${rzpEscape(c.telegram_id)}" data-block="${!c.is_blocked}">${c.is_blocked?'Unblock':'Block'}</button></td>
         </tr>`;
       }).join("");
-  document.getElementById("broadcastCount").textContent = `${customers.length || "?"} customers will receive this`;
+
+}
+
+function renderPaging(kind) {
+  const total=totals[kind], page=pages[kind], max=Math.max(1,Math.ceil(total/50));
+  document.getElementById(kind+'Paging').innerHTML=`<nav class="paging" aria-label="${kind} pagination"><span>${total} matching ${kind} · Page ${page} of ${max}</span><span><button class="btn btn-secondary" aria-label="Previous ${kind} page" ${page<=1?'disabled':''} onclick="changePage('${kind}',-1)">←</button><button class="btn btn-secondary" aria-label="Next ${kind} page" ${page>=max?'disabled':''} onclick="changePage('${kind}',1)">→</button></span></nav>`;
+}
+function changePage(kind,delta) {
+  if(kind==='inventory' && zipBusy) return;
+  pages[kind]+=delta;selectedInvIds.clear();
+  ({orders:fetchOrders,inventory:fetchInventoryList,customers:fetchCustomers,topups:fetchTopups})[kind]();
+}
+async function adminAction(body) {
+  const result=await apiFetch(`${BASE_URL}/admin-api`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  if(result.error) throw new Error(result.error);return result;
+}
+document.getElementById('customersTableBody').addEventListener('click',async e=>{
+  const b=e.target.closest('button');if(!b)return;b.disabled=true;
+  try {
+    if(b.classList.contains('customer-orders')) await viewCustomerOrders(b.dataset.id);
+    if(b.classList.contains('customer-block')) {await adminAction({action:'block_customer',telegram_id:b.dataset.id,block:b.dataset.block==='true'});showSuccess('Customer updated');await fetchCustomers();}
+    if(b.classList.contains('customer-message')) {const message=prompt('Message to customer:');if(message?.trim()){await adminAction({action:'send_customer_message',telegram_id:b.dataset.id,message});showSuccess('Message sent');}}
+  } catch(e){showError(e.message);}finally{b.disabled=false;}
+});
+async function viewCustomerOrders(id) {
+  customerDetailId=id;
+  try {
+    const result=await apiFetch(`${BASE_URL}/admin-api?action=customer_orders&customer_id=${encodeURIComponent(id)}`);if(result.error)throw new Error(result.error);
+    document.getElementById('customerDetailBody').innerHTML=`<h3>Orders for ${rzpEscape(id)}</h3><div class="overflow-x"><table><thead><tr><th>Order ID</th><th>Country</th><th>Quantity</th><th>Amount</th><th>Status</th><th>Date</th></tr></thead><tbody>${result.orders.map(o=>`<tr><td>${rzpEscape(o.order_id)}</td><td>${rzpEscape(o.country)}</td><td>${Number(o.quantity)}</td><td>${rzpEscape(o.currency)} ${Number(o.amount).toFixed(2)}</td><td>${rzpEscape(o.status)}</td><td>${rzpEscape(rzpTime(o.created_at))}</td></tr>`).join('')||'<tr><td colspan="6">No orders found</td></tr>'}</tbody></table></div>`;
+    const dialog=document.getElementById('customerDetail');if(!dialog.open)dialog.showModal();
+  }catch(e){showError(e.message);}
+}
+async function fetchTopups() {
+  try {
+    const result=await adminAction({action:'list_topups',status:document.getElementById('topupFilter').value,page:pages.topups});topups=result.topups;totals.topups=result.total||0;
+    document.getElementById('topupList').innerHTML=`<table><thead><tr><th>User</th><th>Amount</th><th>Method</th><th>Proof</th><th>Date</th><th>Status</th><th>Actions</th></tr></thead><tbody>${topups.map(t=>`<tr><td>${rzpEscape(t.telegram_id)}</td><td>${rzpEscape(t.currency)} ${Number(t.amount).toFixed(2)}</td><td>${rzpEscape(t.payment_method)}</td><td>${rzpEscape(t.proof_text||'—')}</td><td>${rzpEscape(rzpTime(t.created_at))}</td><td>${rzpEscape(t.status)}</td><td>${t.status==='pending'?`<button class="btn btn-success topup-action" data-id="${rzpEscape(t.id)}" data-action="approve">Approve</button><button class="btn btn-danger topup-action" data-id="${rzpEscape(t.id)}" data-action="reject">Reject</button>`:''}</td></tr>`).join('')||'<tr><td colspan="7">No top-ups found</td></tr>'}</tbody></table>`;renderPaging('topups');
+  }catch(e){showError(e.message);}
+}
+document.getElementById('topupList').addEventListener('click',async e=>{
+  const b=e.target.closest('.topup-action');if(!b)return;
+  let reason='';if(b.dataset.action==='reject'){reason=prompt('Rejection reason (optional):');if(reason===null)return;}
+  else if(!confirm('Approve this wallet top-up?'))return;
+  b.disabled=true;try {await adminAction({action:b.dataset.action==='reject'?'reject_topup':'approve_topup',id:b.dataset.id,reason});showSuccess('Top-up updated');await fetchTopups();}catch(e){showError(e.message);}finally{b.disabled=false;}
+});
+async function lookupWallet() {
+  const id=document.getElementById('walletLookup').value.trim();if(!id)return;
+  try {
+    const r=await adminAction({action:'get_user_wallet',telegram_id:id});
+    document.getElementById('walletDetail').innerHTML=`<p>INR ₹${Number(r.wallet.balance_inr||0).toFixed(2)} · USDT $${Number(r.wallet.balance_usdt||0).toFixed(2)}</p><div class="overflow-y">${r.transactions.map(t=>`<p>${rzpEscape(rzpTime(t.created_at))} · ${rzpEscape(t.type)} · ${rzpEscape(t.currency)} ${Number(t.amount).toFixed(2)}</p>`).join('')||'<p>No transactions</p>'}</div>`;
+  }catch(e){showError(e.message);}
+}
+document.getElementById('lookupForm').addEventListener('submit',e=>{e.preventDefault();lookupWallet();});
+document.getElementById('adjustForm').addEventListener('submit',async e=>{
+  e.preventDefault();const delta=Number(document.getElementById('adjustDelta').value);if(!Number.isFinite(delta)||delta===0){showError('Enter a non-zero amount');return;}
+  if(!confirm('Apply this wallet adjustment?'))return;
+  const b=document.getElementById('adjustBtn');b.disabled=true;
+  try{await adminAction({action:'adjust_balance',telegram_id:document.getElementById('adjustUser').value.trim(),currency:document.getElementById('adjustCurrency').value,delta,note:document.getElementById('adjustNote').value});showSuccess('Balance adjusted');document.getElementById('adjustForm').reset();await lookupWallet();}catch(e){showError(e.message);}finally{b.disabled=false;}
+});
+async function fetchAudience() {
+  try {const r=await apiFetch(`${BASE_URL}/admin-api?action=broadcast_audience`);if(r.error)throw new Error(r.error);document.getElementById('broadcastCount').textContent=`${r.total} Telegram recipients`;}catch(e){showError(e.message);}
 }
 
 // ===================== PRICING =====================
