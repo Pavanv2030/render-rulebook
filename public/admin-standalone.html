@@ -419,7 +419,8 @@ async function fetchDashboard() {
 }
 
 async function fetchOrders() {
-  try { const result = await apiFetch(`${BASE_URL}/admin-api?action=orders&status=${statusFilter}&page=${pages.orders}`); if (result.error) throw new Error(result.error); if (!result.error) { orders = result.orders || [];totals.orders=result.total||0;statusCounts=result.statusCounts||{}; renderOrders();renderPaging("orders"); } } catch(e) { showError(e.message || "Could not refresh this view"); }
+  const version=requestVersions.orders=(requestVersions.orders||0)+1;
+  try { const result = await apiFetch(`${BASE_URL}/admin-api?action=orders&status=${statusFilter}&page=${pages.orders}`); if(version!==requestVersions.orders) return; if (result.error) throw new Error(result.error); if (!result.error) { orders = result.orders || [];totals.orders=result.total||0;statusCounts=result.statusCounts||{}; renderOrders();renderPaging("orders"); } } catch(e) { showError(e.message || "Could not refresh this view"); }
 }
 
 async function fetchInventoryStats() {
@@ -427,14 +428,16 @@ async function fetchInventoryStats() {
 }
 
 async function fetchInventoryList() {
+  const version=requestVersions.inventory=(requestVersions.inventory||0)+1;
   const country = document.getElementById("invFilterCountry")?.value || "all";
   const type = document.getElementById("invFilterType")?.value || "all";
   const status = document.getElementById("invFilterStatus")?.value || "available";
-  try { const result = await apiFetch(`${BASE_URL}/admin-api?action=inventory_list&country=${country}&type=${type}&inv_status=${status}&page=${pages.inventory}`); if (result.error) throw new Error(result.error); if (!result.error) { inventoryList = result.inventory || [];totals.inventory=result.total||0; selectedInvIds.clear(); renderInventoryList();renderPaging("inventory"); } } catch(e) { showError(e.message || "Could not refresh this view"); }
+  try { const result = await apiFetch(`${BASE_URL}/admin-api?action=inventory_list&country=${country}&type=${type}&inv_status=${status}&page=${pages.inventory}`); if(version!==requestVersions.inventory) return; if (result.error) throw new Error(result.error); if (!result.error) { inventoryList = result.inventory || [];totals.inventory=result.total||0; selectedInvIds.clear(); renderInventoryList();renderPaging("inventory"); } } catch(e) { showError(e.message || "Could not refresh this view"); }
 }
 
 async function fetchCustomers() {
-  try { const result = await apiFetch(`${BASE_URL}/admin-api?action=customers&page=${pages.customers}&search=${encodeURIComponent(document.getElementById("customerSearch").value)}`); if (result.error) throw new Error(result.error); if (!result.error) { customers = result.customers || []; customerStats = result.customerStats || {};totals.customers=result.total||0; renderCustomers();renderPaging("customers"); } } catch(e) { showError(e.message || "Could not refresh this view"); }
+  const version=requestVersions.customers=(requestVersions.customers||0)+1;
+  try { const result = await apiFetch(`${BASE_URL}/admin-api?action=customers&page=${pages.customers}&search=${encodeURIComponent(document.getElementById("customerSearch").value)}`); if(version!==requestVersions.customers) return; if (result.error) throw new Error(result.error); if (!result.error) { customers = result.customers || []; customerStats = result.customerStats || {};totals.customers=result.total||0; renderCustomers();renderPaging("customers"); } } catch(e) { showError(e.message || "Could not refresh this view"); }
 }
 
 async function fetchPricing() {
@@ -627,8 +630,11 @@ async function downloadFile(filePath) {
 function populateCountrySelects() {
   const countries = pricing.length > 0 ? pricing.map(p => ({ code: p.country_code, name: p.country_name, flag: p.flag })) : [{ code: "IN", name: "India", flag: "🇮🇳" }];
   const opts = countries.map(c => `<option value="${c.code}">${c.flag} ${c.name}</option>`).join("");
+  const uploadValue=document.getElementById("uploadCountry").value, filterValue=document.getElementById("invFilterCountry").value;
   document.getElementById("uploadCountry").innerHTML = opts;
   document.getElementById("invFilterCountry").innerHTML = `<option value="all">All Countries</option>` + opts;
+  if(countries.some(c=>c.code===uploadValue)) document.getElementById("uploadCountry").value=uploadValue;
+  if(filterValue==="all" || countries.some(c=>c.code===filterValue)) document.getElementById("invFilterCountry").value=filterValue;
 }
 
 document.getElementById("masterUploadInput").addEventListener("change", async function () {

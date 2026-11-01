@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { Helmet } from "react-helmet-async";
 import { Button } from "@/components/ui/button";
 import { createInventoryZip, saveInventoryZip } from "@/lib/inventory-zip";
@@ -70,6 +70,7 @@ interface TopupRow { id: string; telegram_id: string; username: string | null; a
 interface WalletTx { id: string; telegram_id: string; currency: string; amount: number; type: string; note: string | null; created_at: string; }
 
 const Admin = () => {
+  const listRequests = useRef({ orders: 0, customers: 0, inventory: 0, topups: 0 });
   const [pages, setPages] = useState({ orders: 1, customers: 1, inventory: 1, topups: 1 });
   const [totals, setTotals] = useState({ orders: 0, customers: 0, inventory: 0, topups: 0 });
   const [statusCounts, setStatusCounts] = useState<Record<string, number>>({});
@@ -163,9 +164,11 @@ const Admin = () => {
 
   const fetchOrders = useCallback(async () => {
     if (!adminKey) return;
+    const version = ++listRequests.current.orders;
     setLoading(true); setError("");
     try {
       const result = await apiFetch(`${baseUrl}/admin-api?action=orders&status=${statusFilter}&page=${pages.orders}`);
+      if (version !== listRequests.current.orders) return;
       if (result.error) throw new Error(result.error);
       setOrders(result.orders || []); setTotals(p => ({ ...p, orders: result.total || 0 })); setStatusCounts(result.statusCounts || {}); setSelectedOrderIds(new Set()); setIsAuth(true);
     } catch (err: any) { if (err.message !== "Unauthorized") setError(err.message); }
@@ -192,9 +195,11 @@ const Admin = () => {
 
   const fetchCustomers = useCallback(async () => {
     if (!adminKey) return;
+    const version = ++listRequests.current.customers;
     try {
       const searchParam = customerSearch ? `&search=${encodeURIComponent(customerSearch)}` : "";
       const result = await apiFetch(`${baseUrl}/admin-api?action=customers&page=${pages.customers}${searchParam}`);
+      if (version !== listRequests.current.customers) return;
       if (result.error) throw new Error(result.error);
       { setCustomers(result.customers || []); setCustomerStats(result.customerStats || {}); setTotals(p => ({ ...p, customers: result.total || 0 })); }
     } catch (err: any) { if (err.message !== "Unauthorized") setError(err.message || "Could not refresh this view"); }
@@ -211,8 +216,10 @@ const Admin = () => {
 
   const fetchInventoryList = useCallback(async () => {
     if (!adminKey) return;
+    const version = ++listRequests.current.inventory;
     try {
       const result = await apiFetch(`${baseUrl}/admin-api?action=inventory_list&country=${invFilterCountry}&type=${invFilterType}&inv_status=${invFilterStatus}&page=${pages.inventory}`);
+      if (version !== listRequests.current.inventory) return;
       if (result.error) throw new Error(result.error);
       {
         const items: InventoryItem[] = result.inventory || [];
@@ -511,8 +518,10 @@ const Admin = () => {
   // ===== Wallets =====
   const fetchTopups = useCallback(async () => {
     if (!adminKey) return;
+    const version = ++listRequests.current.topups;
     try {
       const result = await apiFetch(`${baseUrl}/admin-api`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "list_topups", status: topupFilter, page: pages.topups }) });
+      if (version !== listRequests.current.topups) return;
       if (result.error) throw new Error(result.error);
       setTopups(result.topups || []); setTotals(p => ({ ...p, topups: result.total || 0 }));
     } catch (err: any) { if (err.message !== "Unauthorized") setError(err.message); }
