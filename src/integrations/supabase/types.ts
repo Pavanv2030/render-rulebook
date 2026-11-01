@@ -950,6 +950,14 @@ export type Database = {
         Args: { _customer_id: string; _order_id: string }
         Returns: Json
       }
+      reject_seller_submission: {
+        Args: { _id: string; _reason: string }
+        Returns: Json
+      }
+      release_prepared_inventory: {
+        Args: { _claim: string; _order_id: string }
+        Returns: boolean
+      }
       request_seller_withdrawal: {
         Args: {
           _address: string
