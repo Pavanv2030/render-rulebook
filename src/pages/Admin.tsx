@@ -81,7 +81,7 @@ const Admin = () => {
   const [operationsRefresh, setOperationsRefresh] = useState(0);
   const [overviewId, setOverviewId] = useState<string | null>(null);
   const [password, setPassword] = useState("");
-  const [adminKey, setAdminKey] = useState(() => localStorage.getItem("admin_key") || "");
+  const [adminKey, setAdminKey] = useState("");
   const [isAuth, setIsAuth] = useState(false);
   const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(false);
@@ -159,7 +159,7 @@ const Admin = () => {
       headers: { "x-admin-key": adminKey, "apikey": apiKey, ...(options?.headers || {}) },
     });
     if (res.status === 401) {
-      setIsAuth(false); setAdminKey(""); localStorage.removeItem("admin_key"); setError("Invalid admin password");
+      setIsAuth(false); setAdminKey(""); localStorage.removeItem("admin_key"); setError("Your admin session expired. Please sign in again.");
       throw new Error("Unauthorized");
     }
     return res.json();
@@ -260,7 +260,19 @@ const Admin = () => {
   useEffect(() => { if (adminKey && activeTab === "upi") fetchUpiWallets(); }, [activeTab, fetchUpiWallets, adminKey]);
   useEffect(() => { if (adminKey && activeTab === "inventory") fetchInventoryList(); }, [activeTab, fetchInventoryList, adminKey]);
 
-  const handleLogin = (e: React.FormEvent) => { e.preventDefault(); if (password.trim()) { setAdminKey(password.trim()); localStorage.setItem("admin_key", password.trim()); setPassword(""); } };
+  useEffect(() => { localStorage.removeItem("admin_key"); }, []);
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault(); if (!password.trim()) return;
+    setLoading(true); setError("");
+    const enteredPassword = password; setPassword("");
+    try {
+      const response = await fetch(`${baseUrl}/admin-api?action=login`, { method: "POST", headers: { "Content-Type": "application/json", apikey: apiKey }, body: JSON.stringify({ password: enteredPassword }) });
+      const result = await response.json();
+      if (!response.ok || !result.token) throw new Error(result.error || "Sign-in failed");
+      setAdminKey(result.token);
+    } catch (err) { setError(err instanceof Error ? err.message : "Sign-in failed"); }
+    finally { setLoading(false); }
+  };
   const handleLogout = () => { setAdminKey(""); setIsAuth(false); localStorage.removeItem("admin_key"); };
 
   const approvePayment = async (orderId: string) => {

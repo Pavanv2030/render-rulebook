@@ -2,6 +2,8 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { razorpayAdmin } from "./razorpay.ts";
 import { operationsAdmin } from "./operations.ts";
 import { pageBounds, uniqueOrderIds, claimReviewedOrder, readAllRows } from "../_shared/admin-operations.ts";
+import { adminCors, adminLogin, authenticatedAdmin } from "../_shared/admin-auth.ts";
+import { encryptLegacySessions } from "../_shared/session-crypto.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -30,6 +32,7 @@ async function sendTelegramMessage(botToken: string, chatId: string, text: strin
 }
 
 Deno.serve(async (req) => {
+  const corsHeaders = adminCors(req);
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -40,14 +43,18 @@ Deno.serve(async (req) => {
   const BOT_TOKEN = Deno.env.get("TELEGRAM_BOT_TOKEN");
   const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
 
-  const adminKey = req.headers.get("x-admin-key");
-  if (!ADMIN_PASSWORD || adminKey !== ADMIN_PASSWORD) {
+  const loginResponse = await adminLogin(req);
+  if (loginResponse) return loginResponse;
+  if (!await authenticatedAdmin(req)) {
     return new Response(JSON.stringify({ error: "Unauthorized" }), {
       status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   }
 
   try {
+    if (req.method === "POST" && new URL(req.url).searchParams.get("action") === "encrypt_legacy_sessions") {
+      return new Response(JSON.stringify(await encryptLegacySessions(supabase)), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
+    }
     const url = new URL(req.url);
     const action = url.searchParams.get("action");
     const paymentResponse = await razorpayAdmin(req, supabase, corsHeaders);

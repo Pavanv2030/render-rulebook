@@ -395,7 +395,9 @@ export type Database = {
           currency: string
           customer_id: string
           delivered_at: string | null
+          delivery_claim: string | null
           delivery_file_path: string | null
+          delivery_state: string | null
           id: string
           order_id: string
           payment_method: string | null
@@ -413,7 +415,9 @@ export type Database = {
           currency: string
           customer_id: string
           delivered_at?: string | null
+          delivery_claim?: string | null
           delivery_file_path?: string | null
+          delivery_state?: string | null
           id?: string
           order_id: string
           payment_method?: string | null
@@ -431,7 +435,9 @@ export type Database = {
           currency?: string
           customer_id?: string
           delivered_at?: string | null
+          delivery_claim?: string | null
           delivery_file_path?: string | null
+          delivery_state?: string | null
           id?: string
           order_id?: string
           payment_method?: string | null
@@ -856,6 +862,7 @@ export type Database = {
           amount_inr: number
           created_at: string
           id: string
+          ledger_hold: boolean
           method: string
           payout_address: string
           resolved_at: string | null
@@ -867,6 +874,7 @@ export type Database = {
           amount_inr: number
           created_at?: string
           id?: string
+          ledger_hold?: boolean
           method: string
           payout_address: string
           resolved_at?: string | null
@@ -878,6 +886,7 @@ export type Database = {
           amount_inr?: number
           created_at?: string
           id?: string
+          ledger_hold?: boolean
           method?: string
           payout_address?: string
           resolved_at?: string | null
@@ -902,6 +911,21 @@ export type Database = {
         }
         Returns: Json
       }
+      credit_seller_submission: {
+        Args: {
+          _chat_id: string
+          _country: string
+          _encrypted_session: string
+          _phone: string
+          _service: string
+          _username: string
+        }
+        Returns: Json
+      }
+      finalize_order_delivery: {
+        Args: { _claim: string; _order_id: string; _path: string }
+        Returns: boolean
+      }
       generate_customer_code: { Args: never; Returns: string }
       get_public_stock: {
         Args: never
@@ -920,6 +944,35 @@ export type Database = {
           _status?: string
           _to?: string
         }
+        Returns: Json
+      }
+      pay_order_from_wallet: {
+        Args: { _customer_id: string; _order_id: string }
+        Returns: Json
+      }
+      reject_seller_submission: {
+        Args: { _id: string; _reason: string }
+        Returns: Json
+      }
+      release_prepared_inventory: {
+        Args: { _claim: string; _order_id: string }
+        Returns: boolean
+      }
+      request_seller_withdrawal: {
+        Args: {
+          _address: string
+          _amount: number
+          _chat_id: string
+          _method: string
+        }
+        Returns: Json
+      }
+      reserve_order_inventory: {
+        Args: { _claim: string; _order_id: string }
+        Returns: Json
+      }
+      resolve_seller_withdrawal: {
+        Args: { _id: string; _paid: boolean }
         Returns: Json
       }
     }

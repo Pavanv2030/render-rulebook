@@ -1,4 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { validChatMessage, escapeTelegram } from "../_shared/security.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -22,7 +23,7 @@ Deno.serve(async (req) => {
   try {
     const body = await req.json();
     const { message, sessionId } = body;
-    if (!message || !sessionId) {
+    if (!validChatMessage(message) || !sessionId || (body.proof_text != null && (typeof body.proof_text !== "string" || body.proof_text.length > 200))) {
       return new Response(JSON.stringify({ error: "message and sessionId required" }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     }
     // sessionId acts as an unguessable bearer token for the visitor's web wallet/orders:
@@ -78,7 +79,7 @@ Deno.serve(async (req) => {
           method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             chat_id: ADMIN_CHAT_ID,
-            text: `💰 *NEW WALLET TOP-UP (Web)*\n\n👤 \`${chatId}\`\n💵 ${sym}${amt.toFixed(2)} ${currency}\n💳 ${payment_method.toUpperCase()}\n${proof_text ? `🔖 \`${proof_text}\`\n` : ""}\nReview in admin panel.`,
+            text: `💰 *NEW WALLET TOP-UP (Web)*\n\n👤 \`${chatId}\`\n💵 ${sym}${amt.toFixed(2)} ${currency}\n💳 ${payment_method.toUpperCase()}\n${proof_text ? `🔖 ${escapeTelegram(proof_text)}\n` : ""}\nReview in admin panel.`,
             parse_mode: "Markdown",
             reply_markup: JSON.stringify({ inline_keyboard: [[
               { text: "✅ Approve", callback_data: `topup_approve_${rq.id}` },
@@ -97,12 +98,8 @@ Deno.serve(async (req) => {
       if (!order) return new Response(JSON.stringify({ error: "Order not found" }), { status: 404, headers: { ...corsHeaders, "Content-Type": "application/json" } });
       if (order.status !== "pending") return new Response(JSON.stringify({ error: `Order is ${order.status}` }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
       const currency = (order.currency || "INR").toUpperCase();
-      const { error: rpcErr } = await supabase.rpc("adjust_wallet_balance", {
-        _telegram_id: chatId, _currency: currency, _delta: -Number(order.amount),
-        _type: "order_payment", _reference_id: orderId, _note: `Order ${orderId}`,
-      });
+      const { error: rpcErr } = await supabase.rpc("pay_order_from_wallet", { _customer_id: chatId, _order_id: orderId });
       if (rpcErr) return new Response(JSON.stringify({ error: rpcErr.message }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
-      await supabase.from("orders").update({ status: "approved", payment_method: "wallet" }).eq("order_id", orderId);
       // Notify admin bot of wallet purchase
       try {
         const ADMIN_BOT_TOKEN = Deno.env.get("ADMIN_BOT_TOKEN");

@@ -22,6 +22,27 @@
       "when": 1793524365963,
       "tag": "0002_admin_stock_planning_and_customer_notes",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1793525301902,
+      "tag": "0003_atomic_wallet_stock_and_seller_operations",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1793525464507,
+      "tag": "0004_guard_delivery_release_and_seller_reversals",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1793525802862,
+      "tag": "0005_support_seller_ledger_types_and_safe_release",
+      "breakpoints": true
     }
   ]
 }
