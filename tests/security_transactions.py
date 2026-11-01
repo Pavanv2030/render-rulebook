@@ -7,6 +7,9 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+def local_user():
+    os.setgid(1000)
+    os.setuid(1000)
 
 class TransactionSafety(unittest.TestCase):
     @classmethod
@@ -15,8 +18,8 @@ class TransactionSafety(unittest.TestCase):
         cls.home = Path(cls.tmp.name)
         subprocess.run(["chown", "lovable:lovable", str(cls.home)], check=True)
         cls.data = cls.home / "data"
-        subprocess.run(["runuser", "-u", "lovable", "--", "initdb", "-D", str(cls.data), "-A", "trust", "--no-locale"], check=True, stdout=subprocess.DEVNULL)
-        subprocess.run(["runuser", "-u", "lovable", "--", "pg_ctl", "-D", str(cls.data), "-l", str(cls.home / "server.log"), "-o", f"-k {cls.home} -p 55439 -h ''", "-w", "start"], check=True, stdout=subprocess.DEVNULL)
+        subprocess.run(["initdb", "-D", str(cls.data), "-A", "trust", "--no-locale"], preexec_fn=local_user, check=True, stdout=subprocess.DEVNULL)
+        subprocess.run(["pg_ctl", "-D", str(cls.data), "-l", str(cls.home / "server.log"), "-o", f"-k {cls.home} -p 55439 -h ''", "-w", "start"], preexec_fn=local_user, check=True, stdout=subprocess.DEVNULL)
         cls.sql("""
         CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;
         CREATE TABLE orders(id uuid DEFAULT gen_random_uuid() PRIMARY KEY,order_id text UNIQUE,customer_id text,status text,amount numeric,currency text,payment_method text,delivered_at timestamptz,delivery_file_path text,account_type text,country text,quantity integer);
@@ -36,7 +39,7 @@ class TransactionSafety(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
-        subprocess.run(["runuser", "-u", "lovable", "--", "pg_ctl", "-D", str(cls.data), "-m", "immediate", "stop"], stdout=subprocess.DEVNULL, check=True)
+        subprocess.run(["pg_ctl", "-D", str(cls.data), "-m", "immediate", "stop"], preexec_fn=local_user, stdout=subprocess.DEVNULL, check=True)
         cls.tmp.cleanup()
 
     @classmethod
