@@ -224,6 +224,27 @@ export type Database = {
         }
         Relationships: []
       }
+      customer_admin_notes: {
+        Row: {
+          created_at: string
+          customer_id: string
+          id: string
+          note: string
+        }
+        Insert: {
+          created_at?: string
+          customer_id: string
+          id?: string
+          note: string
+        }
+        Update: {
+          created_at?: string
+          customer_id?: string
+          id?: string
+          note?: string
+        }
+        Relationships: []
+      }
       customer_wallets: {
         Row: {
           balance_inr: number
@@ -670,6 +691,27 @@ export type Database = {
           created_at?: string
           id?: string
           notified?: boolean
+        }
+        Relationships: []
+      }
+      stock_planning_rules: {
+        Row: {
+          account_type: string
+          country: string
+          low_stock_threshold: number
+          updated_at: string
+        }
+        Insert: {
+          account_type: string
+          country: string
+          low_stock_threshold?: number
+          updated_at?: string
+        }
+        Update: {
+          account_type?: string
+          country?: string
+          low_stock_threshold?: number
+          updated_at?: string
         }
         Relationships: []
       }
