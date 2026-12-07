@@ -943,6 +943,11 @@ Deno.serve(async (req) => {
       const soldOut = [stock.regular === 0 ? "regular" : null, stock.aged === 0 ? "aged" : null].filter(Boolean);
       if (soldOut.length && !chatId.startsWith("web_")) {
         await supabase.from("marketing_views").insert(soldOut.map(t => ({ chat_id: chatId, country: code, account_type: t })));
+        // Auto-subscribe: customers who check a sold-out item get the restock alert without tapping anything (unless they used /stopalerts)
+        const { data: pref } = await supabase.from("marketing_preferences").select("paused").eq("chat_id", chatId).maybeSingle();
+        if (!pref?.paused) {
+          await supabase.from("stock_alerts").upsert(soldOut.map(t => ({ chat_id: chatId, country: code, account_type: t, notified: false })), { onConflict: "chat_id,country,account_type" });
+        }
       }
 
       const regNote = stock.regular > 20 ? "" : stock.regular > 0 ? `\n│  ⚠️ _${t("limited_stock", lang)}_` : `\n│  🚫 _${t("currently_unavailable", lang)}_`;
@@ -954,8 +959,8 @@ Deno.serve(async (req) => {
         `${t("aged", lang)} — *${SYMBOL}${pricing.aged}* · ${stockBadge(stock.aged, lang)}${agedNote}\n\n` +
         t("select_type", lang),
         { inline_keyboard: [
-          ...(stock.regular > 0 ? [[{ text: `📦 Regular — ${SYMBOL}${pricing.regular}/acc`, callback_data: "type_regular" }]] : [[{ text: t("notify_regular", lang), callback_data: `alert_stock_${code}_regular` }]]),
-          ...(stock.aged > 0 ? [[{ text: `👑 Aged — ${SYMBOL}${pricing.aged}/acc`, callback_data: "type_aged" }]] : [[{ text: t("notify_aged", lang), callback_data: `alert_stock_${code}_aged` }]]),
+          ...(stock.regular > 0 ? [[{ text: `📦 Regular — ${SYMBOL}${pricing.regular}/acc`, callback_data: "type_regular" }]] : []),
+          ...(stock.aged > 0 ? [[{ text: `👑 Aged — ${SYMBOL}${pricing.aged}/acc`, callback_data: "type_aged" }]] : []),
           [{ text: t("change_country", lang), callback_data: "start" }, { text: t("btn_menu", lang), callback_data: "home" }],
         ]}, lang);
       return new Response(JSON.stringify({ ok: true }), { headers: corsHeaders });
