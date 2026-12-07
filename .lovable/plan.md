@@ -20,6 +20,25 @@ Rules everywhere: send only what's relevant, show only real stock and urgency (n
 - No marketing messages go to a customer who has an open complaint, a failed delivery, or a pending refund or replacement.
 - Record today's starting numbers (sales, repeat rate, profit) so later results have something to compare against.
 
+## How we know what each customer did
+- Every button in the bot sends a hidden code to our server, like `country_US`, `type_regular` or `alert_stock_US_regular`. That's how we know exactly who tapped what, and when.
+- Already built: when a type is sold out, the bot shows "🔔 Notify when Regular back", and taps are saved in the stock alerts list.
+- New: whenever a customer opens a country and sees it sold out, we save "customer X checked USA Regular at 12:05, sold out", even if they don't tap Notify me.
+- Purchases come from delivered orders: country, type, quantity and date.
+
+## Who gets a restock alert (nobody else does)
+1. Tapped Notify me for that exact country and type (highest priority).
+2. Checked that sold-out country and type in the last 48 hours (one alert only).
+3. High-value buyers of that country and type (see below).
+Everyone else gets nothing. Each customer gets at most one alert per restock.
+
+## High-value customers
+Calculated every day from delivered orders, not refunded or failed ones:
+- VIP: at least 5 delivered orders, or in the top 10% by spend in the last 90 days, and bought within the last 30 days.
+- Regular buyer: at least 3 delivered orders, still buying at their normal pace.
+- Their usual products: the countries and types they bought in the last 60 days.
+VIPs get restock alerts for their usual products without having to tap Notify me, and they get them first (a few minutes before everyone else, as an early-access perk). The admin panel will show the VIP list with order count, spend and last purchase.
+
 ## Sold-out visitors get an alert when stock arrives (first pilot)
 How it works for the customer:
 1. A customer opens the bot and checks a country/type that's sold out.
