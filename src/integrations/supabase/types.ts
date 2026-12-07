@@ -26,6 +26,7 @@ export type Database = {
           order_id: string | null
           status: string
         }
+        ComputedFields: never
         Insert: {
           account_type?: string
           allocated_at?: string | null
@@ -68,6 +69,7 @@ export type Database = {
           status: string
           tdata: Json | null
         }
+        ComputedFields: never
         Insert: {
           country_code: string
           created_at?: string
@@ -108,17 +110,18 @@ export type Database = {
         Row: {
           key: string
           updated_at: string
-          value: Json
+          value: NonNullable<Json>
         }
+        ComputedFields: never
         Insert: {
           key: string
           updated_at?: string
-          value?: Json
+          value?: NonNullable<Json>
         }
         Update: {
           key?: string
           updated_at?: string
-          value?: Json
+          value?: NonNullable<Json>
         }
         Relationships: []
       }
@@ -133,6 +136,7 @@ export type Database = {
           state: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           chat_id: string
           id?: string
@@ -167,6 +171,7 @@ export type Database = {
           regular_price_usdt: number
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           aged_price?: number
           aged_price_usdt?: number
@@ -202,6 +207,7 @@ export type Database = {
           updated_at: string
           wallet_address: string
         }
+        ComputedFields: never
         Insert: {
           coin_name: string
           coin_symbol: string
@@ -231,6 +237,7 @@ export type Database = {
           id: string
           note: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           customer_id: string
@@ -257,6 +264,7 @@ export type Database = {
           total_withdrawn_usdt: number
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           balance_inr?: number
           balance_usdt?: number
@@ -297,6 +305,7 @@ export type Database = {
           total_spent: number | null
           username: string | null
         }
+        ComputedFields: never
         Insert: {
           country?: string | null
           created_at?: string
@@ -335,6 +344,7 @@ export type Database = {
           name: string
           value: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           name: string
@@ -360,6 +370,7 @@ export type Database = {
           status: string
           twofa_code: string | null
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           customer_chat_id: string
@@ -407,6 +418,7 @@ export type Database = {
           transaction_id: string | null
           username: string | null
         }
+        ComputedFields: never
         Insert: {
           account_type?: string
           amount: number
@@ -461,6 +473,7 @@ export type Database = {
           reference_id: string | null
           source: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           event_type: string
@@ -502,6 +515,7 @@ export type Database = {
           status: string
           telegram_id: string
         }
+        ComputedFields: never
         Insert: {
           amount: number
           chat_id: string
@@ -545,6 +559,7 @@ export type Database = {
           referred_telegram_id: string
           referrer_telegram_id: string
         }
+        ComputedFields: never
         Insert: {
           commission?: number | null
           created_at?: string
@@ -584,6 +599,7 @@ export type Database = {
           service: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           country_code: string
           country_name: string
@@ -623,6 +639,7 @@ export type Database = {
           updated_at: string
           withdrawal_method: string | null
         }
+        ComputedFields: never
         Insert: {
           chat_id: string
           country_code?: string | null
@@ -657,6 +674,7 @@ export type Database = {
           min_withdrawal_inr: number
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           id?: number
           min_topup_inr?: number
@@ -682,6 +700,7 @@ export type Database = {
           id: string
           notified: boolean
         }
+        ComputedFields: never
         Insert: {
           account_type?: string
           chat_id: string
@@ -707,6 +726,7 @@ export type Database = {
           low_stock_threshold: number
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           account_type: string
           country: string
@@ -729,6 +749,7 @@ export type Database = {
           sender: string
           session_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
@@ -755,6 +776,7 @@ export type Database = {
           updated_at: string
           upi_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           display_name?: string
@@ -791,6 +813,7 @@ export type Database = {
           telegram_id: string
           username: string | null
         }
+        ComputedFields: never
         Insert: {
           admin_notes?: string | null
           amount: number
@@ -834,6 +857,7 @@ export type Database = {
           telegram_id: string
           type: string
         }
+        ComputedFields: never
         Insert: {
           amount: number
           created_at?: string
@@ -869,6 +893,7 @@ export type Database = {
           status: string
           telegram_id: string
         }
+        ComputedFields: never
         Insert: {
           admin_notes?: string | null
           amount_inr: number
@@ -926,9 +951,12 @@ export type Database = {
         Args: { _claim: string; _order_id: string; _path: string }
         Returns: boolean
       }
-      generate_customer_code: { Args: never; Returns: string }
+      generate_customer_code: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
       get_public_stock: {
-        Args: never
+        Args: Record<PropertyKey, never>
         Returns: {
           account_type: string
           available: number
