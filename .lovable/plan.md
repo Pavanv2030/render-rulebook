@@ -100,6 +100,9 @@ Dropped from the first release: the daily 9 AM roundup to everyone. It becomes a
 ## Admin panel: Marketing section (after the pilot shows what's needed)
 The first version only shows the pilot's results and lets you turn things on and off. Later versions add preview and test-send to yourself, how many customers are eligible and why others are skipped, permission status, holdout and test groups, and a history of every change. Sending to a chosen group of customers comes last, with warnings about permission, stock accuracy and how many people it will reach.
 
+## Channel
+All marketing messages go through the Telegram customer bot (@airdro12pbot) only, using inline buttons.
+
 ## Message language
 Every customer gets marketing messages in Hinglish (Hindi tone, English letters only), whatever bot language they chose. Order and support messages keep the customer's chosen language. The full templates are in the Hinglish templates file.
 
