@@ -153,8 +153,10 @@
     <button class="tab" data-tab="needs_action">⚠ Needs action</button>
     <button class="tab" data-tab="stock_planning">📈 Stock planning</button>
     <button class="tab" data-tab="marketing">📣 Marketing</button>
+    <button class="tab" data-tab="campaign_insights">✨ Campaign Insights</button>
   </div>
 
+  <div id="tab-campaign_insights" class="tab-content hidden"><h2>Campaign Insights</h2><p class="input-label">Choose a restock to understand alert engagement and its randomized holdout comparison. AI receives aggregate metrics only.</p><div class="ops-inline"><select id="ciCampaign" class="input" aria-label="Restock campaign" onchange="campaignSelected=this.value;fetchCampaignReport()"></select><button class="btn btn-primary" id="ciExplain" onclick="generateCampaignExplanation()">✨ Explain with AI</button><button class="btn btn-secondary" onclick="fetchCampaigns()">↻ Refresh</button></div><div id="ciError" class="msg-error hidden" role="alert"></div><div id="ciBody"></div></div>
   <div id="tab-marketing" class="tab-content hidden"><h2>Restock alerts</h2><p class="input-label">Last 30 days. Alerts go only to Notify-me customers, recent sold-out viewers and VIP buyers.</p><div class="ops-inline"><label><input type="checkbox" id="mkAlerts" onchange="saveMarketing({restock_alerts_enabled:this.checked})"> Restock alerts on</label><label><input type="checkbox" id="mkDaily" onchange="saveMarketing({daily_broadcast_enabled:this.checked})"> Daily 9 AM broadcast to everyone</label><button class="btn btn-secondary" onclick="fetchMarketing()">↻ Refresh</button></div><div id="mkBody"></div></div>
   <div id="tab-stock_planning" class="tab-content hidden"><h2>Stock planning</h2><div id="stockSummary" class="ops-summary"></div><div class="ops-inline"><input class="input" aria-label="Search stock" placeholder="Country or type" oninput="stockSearch=this.value;renderStockPlan()"><select class="input" aria-label="Stock demand period" onchange="stockDays=Number(this.value);fetchStockPlan()"><option value="7">Last 7 days</option><option value="30">Last 30 days</option></select><label><input type="checkbox" onchange="stockLow=this.checked;renderStockPlan()"> Low stock / shortages</label><button class="btn btn-secondary" onclick="fetchStockPlan()">↻ Refresh</button></div><div id="stockPlanList"></div><p class="input-label">Coverage estimate uses delivered quantities and delivery dates; available stock is reduced by the current payment-review and approved backlog.</p></div>
   <div id="tab-needs_action" class="tab-content hidden"><h2>Needs action</h2><div id="actionSummary" class="ops-summary"></div><div class="ops-inline"><input class="input" aria-label="Search needs action" placeholder="Order, customer or payment ID" onchange="opsSearch=this.value;opsPage=1;fetchNeedsAction()"><select class="input" aria-label="Action category" onchange="opsKind=this.value;opsPage=1;fetchNeedsAction()"><option value="all">All categories</option><option value="orders">Orders</option><option value="topups">Pending top-ups</option><option value="payments">Payment discrepancies</option><option value="events">Unmatched events</option></select><button class="btn btn-secondary" onclick="fetchNeedsAction()">↻ Refresh</button></div><div id="actionList"></div><div id="actionPaging"></div></div>
@@ -434,6 +436,7 @@ async function loadTabData(tab) {
   if(tab==='broadcast') return fetchAudience();
   if(tab==='stock_planning') return fetchStockPlan();
   if(tab==='marketing') return fetchMarketing();
+  if(tab==='campaign_insights') return fetchCampaigns();
   if(tab==='needs_action') return fetchNeedsAction();
 }
 
@@ -826,6 +829,44 @@ async function fetchMarketing(){
   }catch(e){box.textContent=e.message;}
 }
 async function saveMarketing(patch){try{const r=await apiFetch(`${BASE_URL}/admin-api?action=marketing_settings`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(patch)});if(r.error)throw new Error(r.error);showSuccess('Saved');}catch(e){showError(e.message);}fetchMarketing();}
+let campaignRows=[],campaignSelected='',campaignReport=null,campaignExplanation=null,campaignExplanationAt='',campaignRequest=0,campaignBusy=false;
+const ciPercent=value=>value===null?'—':(value*100).toFixed(1)+'%';
+const ciMoney=revenue=>{const parts=Object.entries(revenue||{}).filter(([,value])=>Number(value)!==0).map(([currency,value])=>`${currency==='INR'?'₹':currency==='USDT'?'$':currency+' '}${Number(value).toFixed(2)}`);return parts.length?parts.join(' · '):'₹0.00';};
+async function fetchCampaigns(){
+ const error=document.getElementById('ciError');error.classList.add('hidden');
+ try{const r=await apiFetch(`${BASE_URL}/admin-api?action=marketing_campaigns`);if(r.error)throw new Error(r.error);campaignRows=r.campaigns||[];
+  if(!campaignRows.some(c=>c.id===campaignSelected))campaignSelected=campaignRows[0]?.id||'';
+  const select=document.getElementById('ciCampaign');select.innerHTML='';
+  if(!campaignRows.length)select.add(new Option('No restock campaigns',''));
+  campaignRows.forEach(c=>select.add(new Option(`${new Date(c.uploaded_at).toLocaleString()} · ${c.country} ${c.account_type} · ${c.qty_added} added`,c.id)));
+  select.value=campaignSelected;await fetchCampaignReport();
+ }catch(e){error.textContent=e.message;error.classList.remove('hidden');document.getElementById('ciBody').textContent='Could not load campaigns.';}
+}
+async function fetchCampaignReport(){
+ const version=++campaignRequest;campaignExplanation=null;campaignExplanationAt='';
+ const button=document.getElementById('ciExplain'),error=document.getElementById('ciError');error.classList.add('hidden');
+ if(!campaignSelected){campaignReport=null;button.disabled=true;document.getElementById('ciBody').innerHTML='<div class="card glass"><h3>No restock campaigns yet</h3><p class="input-label">Your next inventory upload will create a campaign that can be selected here.</p></div>';return;}
+ button.disabled=true;document.getElementById('ciBody').textContent='Loading campaign metrics…';
+ try{const r=await apiFetch(`${BASE_URL}/admin-api?action=marketing_campaign&restock_id=${encodeURIComponent(campaignSelected)}`);if(r.error)throw new Error(r.error);if(version===campaignRequest){campaignReport=r.report;renderCampaignInsights();}}
+ catch(e){if(version===campaignRequest){campaignReport=null;error.textContent=e.message;error.classList.remove('hidden');document.getElementById('ciBody').textContent='Could not load this campaign.';}}
+ finally{if(version===campaignRequest)button.disabled=campaignBusy||!campaignReport;}
+}
+function renderCampaignInsights(){
+ const r=campaignReport;if(!r)return;const e=r.engagement,c=r.comparison;
+ const stats=[['Audience',e.audience],['Alerts sent',e.sent],['Unique tappers',`${e.tapped} (${ciPercent(e.tap_rate)})`],['Buy taps',e.buy_clicks],['Buyers in 24h',`${e.buyers_24h} (${ciPercent(e.buyer_rate_24h)})`],['Attributed revenue',ciMoney(e.revenue)]];
+ const audiences=[['subscriber','Notify-me subscribers'],['viewed','Recent sold-out viewers'],['vip','VIP buyers']];
+ const audienceRows=audiences.map(([key,label])=>{const x=e.by_audience[key];return [`${rzpEscape(label)}${key==='subscriber'?'<div class="input-label">Not randomized</div>':''}`,x.recipients,x.sent,x.tapped,ciPercent(x.tap_rate),x.buyers_24h,ciPercent(x.buyer_rate_24h),rzpEscape(ciMoney(x.revenue))];});
+ const groupCard=(label,x)=>`<div class="card glass"><h3>${label}</h3><div class="grid-4"><div>Customers<div class="stat-value">${x.customers}</div></div><div>Buyers in 24h<div class="stat-value">${x.buyers}</div></div><div>Buyer rate<div class="stat-value">${ciPercent(x.buyer_rate)}</div></div><div>Attributed revenue<div class="stat-value">${rzpEscape(ciMoney(x.revenue))}</div></div></div></div>`;
+ let ai='<p class="input-label">Select Explain with AI for an interpretation of this campaign. Customer identities are never sent to the model.</p>';
+ if(campaignExplanation){const x=campaignExplanation;const list=items=>`<ul>${items.map(item=>`<li>${rzpEscape(item)}</li>`).join('')}</ul>`;ai=`<p>${rzpEscape(x.summary)}</p><div class="grid-2"><div><h3>Engagement</h3>${list(x.engagement)}</div><div><h3>Holdout interpretation</h3><p>${rzpEscape(x.holdout)}</p></div><div><h3>Limitations</h3>${list(x.limitations)}</div><div><h3>Suggested next steps</h3>${list(x.next_steps)}</div></div><p class="input-label">Generated ${rzpEscape(rzpTime(campaignExplanationAt))} · AI interpretation is decision support, not proof of causation.</p>`;}
+ document.getElementById('ciBody').innerHTML=`<p class="input-label">Uploaded ${rzpEscape(rzpTime(r.campaign.uploaded_at))} · ${r.campaign.processed_at?'Processing complete':'Still processing'} · ${r.window.complete?'24-hour window complete':r.window.hours_observed+'h of 24h observed'}</p><div class="grid-4">${stats.map(([label,value])=>`<div class="stat glass"><div class="stat-value">${rzpEscape(value)}</div><div class="stat-label">${label}</div></div>`).join('')}</div><h3>Engagement by audience</h3>${opsTable(['Audience','Recipients','Sent','Tapped','Tap rate','Buyers in 24h','Buyer rate','Revenue'],audienceRows)}<h3>Treatment vs. holdout</h3><p class="input-label">Only randomized recent viewers and VIP buyers are compared. Subscribers are excluded.</p><div class="grid-2">${groupCard('Got the alert',c.treatment)}${groupCard('Holdout — no alert',c.holdout)}</div><div class="ops-summary">Conversion difference: <b>${c.conversion_difference_pp===null?'—':(c.conversion_difference_pp>=0?'+':'')+c.conversion_difference_pp.toFixed(2)+' percentage points'}</b> · Relative lift: <b>${c.relative_lift===null?'—':(c.relative_lift>=0?'+':'')+(c.relative_lift*100).toFixed(1)+'%'}</b></div><ul>${c.notes.map(note=>`<li class="ops-warning">${rzpEscape(note)}</li>`).join('')}</ul><div class="card glass"><h3>✨ AI campaign explanation</h3><div id="ciAiStatus">${campaignBusy?'Preparing a careful explanation…':ai}</div></div>`;
+}
+async function generateCampaignExplanation(){
+ if(!campaignReport||campaignBusy)return;campaignBusy=true;const button=document.getElementById('ciExplain');button.disabled=true;const status=document.getElementById('ciAiStatus');if(status)status.textContent='Reading the campaign metrics and preparing a careful explanation…';
+ try{const r=await apiFetch(`${BASE_URL}/admin-api?action=marketing_campaign_explain`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({restock_id:campaignSelected})});if(r.error)throw new Error(r.error);campaignExplanation=r.explanation;campaignExplanationAt=r.generated_at;campaignBusy=false;renderCampaignInsights();}
+ catch(e){if(status)status.innerHTML=`<span class="msg-error">${rzpEscape(e.message)}</span><p class="input-label">Your selected campaign and metrics are unchanged.</p>`;}
+ finally{campaignBusy=false;button.disabled=!campaignReport;}
+}
 async function adminAction(body,query=false) {
   const result=await apiFetch(`${BASE_URL}/admin-api${query?"?action="+body.action:""}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   if(result.error) throw new Error(result.error);return result;

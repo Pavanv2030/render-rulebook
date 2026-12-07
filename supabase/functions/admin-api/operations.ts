@@ -1,6 +1,8 @@
 import { pageBounds, readAllRows } from "../_shared/admin-operations.ts";
 import { vipsFor } from "../_shared/marketing.ts";
 import { buildActionQueue, buildStockPlan, fulfillment } from "../_shared/admin-planning.ts";
+import { buildCampaignReport } from "../_shared/campaign-insights.ts";
+import { campaignAiFailure, explainCampaign } from "../_shared/campaign-ai.ts";
 
 export async function operationsAdmin(req: Request, db: any, headers: Record<string, string>) {
   const url = new URL(req.url), action = url.searchParams.get("action");
@@ -9,6 +11,33 @@ export async function operationsAdmin(req: Request, db: any, headers: Record<str
     const q = db.from(table).select(columns).order(table === "razorpay_payments" ? "razorpay_order_id" : table === "stock_planning_rules" ? "country" : "id");
     return filter ? filter(q) : q;
   });
+  const loadCampaignReport = async (restockId: string) => {
+    const { data: campaign, error } = await db.from("restock_events").select("id,country,account_type,qty_added,uploaded_at,processed_at").eq("id", restockId).maybeSingle();
+    if (error) throw error;
+    if (!campaign) return null;
+    const messages = await all("marketing_messages", "id,chat_id,audience,arm,status,suppression_reason,created_at,sent_at", q => q.eq("restock_id", restockId));
+    const messageIds = messages.map((message: any) => message.id);
+    const customerIds = [...new Set(messages.map((message: any) => message.chat_id))];
+    const earliest = messages.reduce((value: string, message: any) => message.created_at < value ? message.created_at : value, campaign.uploaded_at);
+    const [clicks, orders] = await Promise.all([
+      messageIds.length ? all("marketing_clicks", "message_id,action,clicked_at", q => q.in("message_id", messageIds)) : [],
+      customerIds.length ? all("orders", "customer_id,amount,currency,status,delivered_at", q => q.in("customer_id", customerIds).eq("status", "delivered").gte("delivered_at", earliest)) : [],
+    ]);
+    return buildCampaignReport(campaign, messages, clicks, orders);
+  };
+  if (req.method === "POST" && action === "marketing_campaign_explain") {
+    const body = await req.json().catch(() => ({}));
+    if (typeof body.restock_id !== "string" || !/^[0-9a-f-]{36}$/i.test(body.restock_id)) return json({ error: "Choose a valid restock campaign" }, 400);
+    const report = await loadCampaignReport(body.restock_id);
+    if (!report) return json({ error: "Restock campaign not found" }, 404);
+    try {
+      const explanation = await explainCampaign(report);
+      return json({ explanation, generated_at: new Date().toISOString(), model: "openai/gpt-6-astra" });
+    } catch (error) {
+      const failure = campaignAiFailure(error);
+      return json({ error: failure.error }, failure.status);
+    }
+  }
   if (req.method === "POST" && ["stock_rule", "customer_note"].includes(action || "")) {
     const body = await req.json();
     if (action === "stock_rule") {
@@ -33,6 +62,18 @@ export async function operationsAdmin(req: Request, db: any, headers: Record<str
     return json({ success: true });
   }
   if (req.method !== "GET") return null;
+  if (action === "marketing_campaigns") {
+    const { data, error } = await db.from("restock_events").select("id,country,account_type,qty_added,uploaded_at,processed_at").order("uploaded_at", { ascending: false }).limit(100);
+    if (error) throw error;
+    return json({ campaigns: data || [] });
+  }
+  if (action === "marketing_campaign") {
+    const restockId = url.searchParams.get("restock_id") || "";
+    if (!/^[0-9a-f-]{36}$/i.test(restockId)) return json({ error: "Choose a valid restock campaign" }, 400);
+    const report = await loadCampaignReport(restockId);
+    if (!report) return json({ error: "Restock campaign not found" }, 404);
+    return json({ report });
+  }
   if (action === "marketing_overview") {
     const since = new Date(Date.now() - 30 * 86_400_000).toISOString();
     const [{ data: settings }, { data: events }, messages, clicks, orders, { count: subscribers }, { count: paused }] = await Promise.all([

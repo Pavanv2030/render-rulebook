@@ -3,6 +3,7 @@ import { Helmet } from "react-helmet-async";
 import { Button } from "@/components/ui/button";
 import { createInventoryZip, saveInventoryZip } from "@/lib/inventory-zip";
 import RazorpayPayments from "@/components/RazorpayPayments";
+import CampaignInsights from "@/components/CampaignInsights";
 import AdminPagination from "@/components/AdminPagination";
 import { StockPlanning, NeedsAction, CustomerOverview, MarketingPanel } from "@/components/AdminOperations";
 
@@ -65,7 +66,7 @@ interface CryptoWallet { id: string; coin_name: string; coin_symbol: string; net
 
 interface UpiWallet { id: string; upi_id: string; display_name: string; qr_image_path: string; is_active: boolean; created_at: string; updated_at: string; }
 
-type TabType = "marketing" | "stock_planning" | "needs_action" | "dashboard" | "orders" | "inventory" | "customers" | "pricing" | "crypto" | "upi" | "wallets" | "broadcast" | "razorpay";
+type TabType = "marketing" | "campaign_insights" | "stock_planning" | "needs_action" | "dashboard" | "orders" | "inventory" | "customers" | "pricing" | "crypto" | "upi" | "wallets" | "broadcast" | "razorpay";
 
 interface TopupRow { id: string; telegram_id: string; username: string | null; amount: number; currency: string; payment_method: string; proof_text: string | null; source: string; status: string; created_at: string; admin_notes: string | null; }
 interface WalletTx { id: string; telegram_id: string; currency: string; amount: number; type: string; note: string | null; created_at: string; }
@@ -605,7 +606,7 @@ const Admin = () => {
   const refreshActiveView = async () => {
     setRefreshing(true); setError("");
     try {
-      if (overviewId || ["stock_planning", "needs_action", "marketing"].includes(activeTab)) setOperationsRefresh(n => n + 1);
+      if (overviewId || ["stock_planning", "needs_action", "marketing", "campaign_insights"].includes(activeTab)) setOperationsRefresh(n => n + 1);
       if (activeTab === "dashboard") await fetchDashboard();
       if (activeTab === "orders") await fetchOrders();
       if (activeTab === "inventory") await Promise.all([fetchInventoryList(), fetchInventory(), fetchPricing()]);
@@ -634,6 +635,7 @@ const Admin = () => {
     { key: "needs_action", label: "Needs action", icon: <Clock className="w-4 h-4" /> },
     { key: "stock_planning", label: "Stock planning", icon: <TrendingUp className="w-4 h-4" /> },
     { key: "marketing", label: "Marketing", icon: <TrendingUp className="w-4 h-4" /> },
+    { key: "campaign_insights", label: "Campaign Insights", icon: <BarChart3 className="w-4 h-4" /> },
   ];
 
   // Login screen
@@ -695,6 +697,7 @@ const Admin = () => {
 
         {overviewId && <CustomerOverview key={overviewId} customerId={overviewId} onClose={() => setOverviewId(null)} apiFetch={apiFetch} baseUrl={baseUrl} refreshSignal={operationsRefresh} />}
         {activeTab === "marketing" && <MarketingPanel apiFetch={apiFetch} baseUrl={baseUrl} refreshSignal={operationsRefresh} />}
+        {activeTab === "campaign_insights" && <CampaignInsights apiFetch={apiFetch} baseUrl={baseUrl} refreshSignal={operationsRefresh} />}
         {activeTab === "stock_planning" && <StockPlanning apiFetch={apiFetch} baseUrl={baseUrl} refreshSignal={operationsRefresh} onInventory={(country, type) => { setInvFilterCountry(country); setInvFilterType(type); changePage("inventory", 1); setActiveTab("inventory"); }} />}
         {activeTab === "needs_action" && <NeedsAction apiFetch={apiFetch} baseUrl={baseUrl} refreshSignal={operationsRefresh} onCustomer={setOverviewId} onRelated={(kind) => { if (kind === "orders") { setStatusFilter("all"); changePage("orders", 1); setActiveTab("orders"); } else if (kind === "topups") setActiveTab("wallets"); else setActiveTab("razorpay"); }} />}
         {activeTab === "razorpay" && <RazorpayPayments refreshSignal={razorpayRefresh} apiFetch={apiFetch} baseUrl={baseUrl} />}
