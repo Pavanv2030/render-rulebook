@@ -1,107 +1,84 @@
+# Smart Marketing Plan: Personal Broadcasts Based on Buying Habits
 
-# Razorpay Auto-Payment Integration (Customer Bot)
+## Goal
+Replace "one message to everyone" with fewer, better-timed, personal messages, the way Swiggy, Zomato, Amazon and MakeMyTrip do it. Each customer gets stock news and reminders for the countries and account types they actually buy, at the moment they usually buy again.
 
-Add automated INR payment via Razorpay so users pay from a UPI app and the bot instantly credits the order/wallet — no manual UTR, no admin approval, no leaving Telegram for a web form.
+## What the big companies do (and what we copy)
 
-## How it works (UX)
+| Company | What they do | How we use it |
+|---|---|---|
+| Swiggy | Builds a weekly message plan per user, limits how many each person gets, tests which message works best | Daily cap per customer, test two message versions on small groups |
+| Zomato | Messages tied to habits ("your usual order"), Gold loyalty perks | "Your usual 🇺🇸 USA Regular ×4 is back" + loyalty levels |
+| Amazon | "Notify me when back in stock", "Buy again", reorder reminders | Stock subscriptions + one-tap Buy again button |
+| MakeMyTrip | Price/availability alerts on what you searched, gentle reminder for unfinished bookings | Alerts for the country a customer looked at, one reminder for unpaid orders |
 
-```
-User taps "💳 Pay with UPI (Auto)"
-   │
-   ▼
-Bot creates Razorpay Order via API
-   │
-   ▼
-Bot sends in chat:
-   • UPI QR image (scan with any UPI app)
-   • upi:// deep link button ("Open in UPI app")
-   • Amount + Order ID + 10-min expiry
-   │
-   ▼
-User pays in their UPI app (GPay/PhonePe/Paytm)
-   │
-   ▼
-Razorpay webhook → our edge function
-   │
-   ▼
-Auto: mark order paid → auto-deliver files
-       OR credit wallet top-up
-   │
-   ▼
-Bot sends "✅ Payment received! Delivering accounts…"
-```
+Shared rules: relevance over volume, real urgency only (real stock numbers, never fake timers), one clear button per message, measure purchases not just "sent".
 
-Everything stays inside Telegram. No browser, no Razorpay checkout page — only the user's own UPI app opens.
+## Customer groups (updated automatically every day)
+- New: joined, never bought
+- First-time buyer: one order, not back yet
+- Regular: buys repeatedly (has a normal gap between orders)
+- Top buyer: biggest spenders / most orders (top 10%)
+- Slipping: past their usual buying gap, not yet bought
+- Inactive: no purchase in 30+ days
+- Stock subscribers: asked for alerts on a country/type
 
-## Scope
+## Messages and when they go
 
-- Orders: add "💳 UPI Auto Pay" alongside existing UPI manual / Crypto / Wallet options.
-- Wallet top-ups (INR): add "💳 UPI Auto Pay" alongside existing manual UPI proof flow.
-- Currency: INR only (USDT auto stays manual for now).
-- Existing manual UPI flow is kept as fallback.
+1. Back in stock (stock subscriptions) — when new stock is uploaded for a country/type, only subscribers and past buyers of that exact country/type get it. Shows real quantity. Buttons: Buy now, Pick quantity.
+2. Reorder reminder (buying habit) — if a customer usually buys every N days, remind them around day N with their usual country, type and quantity. Button: Buy again (pre-filled).
+3. Unfinished payment — one reminder ~30 minutes after an unpaid order, never repeated.
+4. First purchase follow-up — after first delivery: how to use the files, how to get help. Builds trust.
+5. Win-back — inactive 30+ days: "We have fresh stock in your usual country". No blanket discounts.
+6. Loyalty — top buyers / milestones (e.g. 5th, 10th order): early access to fresh stock or a small wallet bonus (amounts chosen by you).
+7. Daily 9 AM stock message — kept, but personalized: their usual countries first, others below. Customers who already got a personal message that day are skipped.
 
-## Backend changes
+## Frequency rules (stop annoying customers)
+- Max 2 marketing messages per customer per day, 6 per week (values adjustable in admin).
+- No marketing messages at night (10 PM–8 AM IST), except order/payment updates.
+- Every message has a "🔕 Fewer messages" / "Stop alerts" button; /stopalerts and /startalerts commands.
+- Blocked customers and customers who blocked the bot are never messaged.
 
-### Secrets (requested after plan approval)
-- `RAZORPAY_KEY_ID`
-- `RAZORPAY_KEY_SECRET`
-- `RAZORPAY_WEBHOOK_SECRET`
+## Stock subscriptions upgrade
+- /alerts command and a button after every purchase: "Alert me when 🇺🇸 USA Regular is back".
+- Customers can manage subscriptions (list, remove) from the bot.
+- Auto-subscribe a customer to what they bought, with an easy off switch.
 
-### Database (migration)
-New table `razorpay_payments`:
-- `razorpay_order_id` (pk), `razorpay_payment_id`, `amount`, `currency`
-- `purpose` (`order` | `topup`), `reference_id` (our order_id or wallet topup id)
-- `telegram_id`, `chat_id`, `status` (`created` | `paid` | `failed` | `expired`)
-- `created_at`, `paid_at`
-- RLS: `no_public_access` (server-only, matches existing pattern).
-- Grants: `service_role` only.
+## Measuring results
+For every campaign and message type: sent, failed, button taps, purchases within 24 hours, revenue, opt-outs/blocks.
+- Holdout group: ~10% of eligible customers don't get a given message, so we can see the real extra sales it caused.
+- A/B tests: two wordings sent to small groups, winner goes to the rest.
 
-### New edge function `razorpay-webhook` (`verify_jwt = false`)
-- Verifies `X-Razorpay-Signature` (HMAC-SHA256 of raw body with webhook secret).
-- On `payment.captured`:
-  - Look up `razorpay_payments` row by `order_id`.
-  - If `purpose = order`: update orders → `payment_received` (method `upi_auto`), call existing `auto-deliver` function → bot sends delivery in chat.
-  - If `purpose = topup`: call `adjust_wallet_balance(_telegram_id, 'INR', amount, 'topup', ref_id, 'Razorpay UPI')` → bot sends "Wallet credited ₹X" message.
-  - Notify admin bot (reuse existing pattern).
-- Idempotent (skip if already `paid`).
+## Admin panel: new "Marketing" tab (both admin pages)
+- Customer groups with counts
+- Campaign switches (on/off per message type) and frequency limits
+- Results table per message type and per campaign
+- Preview and "test send to me" before any broadcast
+- Manual broadcast can target a group (e.g. only Top buyers, only USA buyers) instead of everyone
 
-### `telegram-bot/index.ts` updates
-- New helper `createRazorpayOrder(amount, purpose, refId, telegramId, chatId)`:
-  - POST `https://api.razorpay.com/v1/orders` with basic auth (key:secret).
-  - Insert row into `razorpay_payments`.
-- New helper `buildUpiPayload(orderAmount, orderId)`:
-  - Returns `upi://pay?pa=<merchant-vpa>&pn=Riox&am=<amt>&tn=<orderid>&cu=INR` (vpa from Razorpay or fallback to active `upi_wallets` row).
-  - Generates QR image via `https://api.qrserver.com/v1/create-qr-code/?data=<encoded>` and sends with `sendPhoto`.
-- Order checkout payment picker: add `💳 UPI Auto Pay` button → creates Razorpay order → sends QR + deep-link button + "I've paid" status check button.
-- Wallet `➕ Add Balance` → currency INR → method picker now has `💳 UPI Auto Pay` (in addition to manual UPI).
-- Status check button calls Razorpay `fetch order` API; on `paid` triggers same flow as webhook (safety net if webhook delayed).
+## Trust first
+Before pushing harder, soften claims like "100% working guarantee" on the website and add clear help/replacement steps, because of the frozen-account complaints. Loud promises plus complaints hurt more than they sell.
 
-### `admin-bot/index.ts`
-- Notification on every auto-captured payment (already gets order notify via auto-deliver, just add small "Razorpay auto" tag).
+## Rollout order
+1. Tracking first: message log, button tap tracking, purchase attribution, holdout.
+2. Back-in-stock alerts for subscribers + past buyers.
+3. Reorder reminders based on buying gap.
+4. Frequency caps, quiet hours, opt-out.
+5. Personalized daily 9 AM message.
+6. Marketing tab in admin pages with group targeting and results.
+7. Unfinished payment, first-purchase, win-back, loyalty messages.
 
-### `set-telegram-webhook/index.ts`
-- No change.
+## Technical details
+- New service-role-only tables: `marketing_messages` (customer, type, campaign, variant, holdout flag, sent_at, status), `marketing_clicks` (message id, button, clicked_at), `marketing_preferences` (customer, opted_out, quiet hours), `marketing_settings` (caps, toggles). RLS enabled, no public policies, read/write only through admin-api and bot functions.
+- Customer segments computed server-side in a shared module (`_shared/marketing-segments.ts`) from delivered orders (delivered_at): order count, total spend, median gap between orders, last purchase, usual country/type/quantity. Unit tests for segment rules and cap logic.
+- Button callbacks encode a message id (`mk:<id>:<action>`) so the telegram-bot records taps and opens the pre-filled buy flow; purchases within 24h of a tap or message are attributed.
+- New scheduled function `marketing-scheduler` (hourly cron, secured by the existing cron secret) picks eligible customers, applies caps/quiet hours/holdout, and sends with the existing rate-limited broadcast sender.
+- Back-in-stock triggers from upload-master / admin-bot uploads after inventory insert (queued, not inline).
+- Existing stock subscription tables are reused and extended.
+- daily-stock-broadcast reads per-customer usual countries and skips customers already messaged that day.
+- admin-api gains `marketing_overview`, `marketing_settings`, `marketing_results`, `segment_broadcast`; UI in a new component used by Admin.tsx and admin-standalone.html.
 
-## Frontend changes
-
-None. (Razorpay integration lives only in the customer Telegram bot per request.)
-
-## Razorpay setup (one-time, by user)
-
-After secrets are added:
-1. Razorpay Dashboard → Settings → Webhooks → Add webhook
-2. URL: `https://ptjqnvbebnpzaxdhxbtr.supabase.co/functions/v1/razorpay-webhook`
-3. Secret: same as `RAZORPAY_WEBHOOK_SECRET`
-4. Events: `payment.captured`, `payment.failed`
-5. Enable UPI under Payment Methods.
-
-I'll send these exact steps after deploy.
-
-## Implementation order
-
-1. Request 3 secrets.
-2. Migration: `razorpay_payments` table.
-3. Edge function `razorpay-webhook` + config.toml entry.
-4. `telegram-bot/index.ts`: order + wallet flows + QR helper.
-5. Deploy + give user webhook URL to paste in Razorpay dashboard.
-6. Test end-to-end with a ₹1 live payment.
+## Decisions needed from you
+- Loyalty reward type and amount (wallet bonus, early access, or none).
+- Daily/weekly message caps (default 2/day, 6/week).
+- Whether to auto-subscribe buyers to stock alerts.
