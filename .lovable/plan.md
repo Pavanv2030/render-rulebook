@@ -20,6 +20,18 @@ Rules everywhere: send only what's relevant, show only real stock and urgency (n
 - No marketing messages go to a customer who has an open complaint, a failed delivery, or a pending refund or replacement.
 - Record today's starting numbers (sales, repeat rate, profit) so later results have something to compare against.
 
+## Sold-out visitors get an alert when stock arrives (first pilot)
+How it works for the customer:
+1. A customer opens the bot and checks a country/type that's sold out.
+2. The bot replies: "🇺🇸 USA Regular is sold out right now. Want a message the moment it's back?" with buttons **🔔 Notify me** and **No thanks**.
+3. The bot records that they looked, even if they don't tap anything.
+4. When you upload new stock for that country/type (website or admin bot), within about a minute:
+   - Everyone who tapped **Notify me** gets: "✅ Back in stock! 🇺🇸 USA Regular: 40 accounts added 2 minutes ago, at ₹50 each. Stock isn't held for you. [Buy now] · [Stop these alerts]"
+   - People who looked in the last 48 hours but didn't tap anything get a single one-time version of the same message, with a Stop button. After that they're never messaged again unless they tap Notify me.
+5. "Added X minutes ago" is the real upload time, worked out when the message is sent. If stock sells out before they tap Buy now, the bot says so and offers Notify me again.
+
+Rules: one alert per customer per restock, it counts toward the daily limit, it follows quiet hours (people who tapped Notify me can choose "alert me anytime"), and the holdout group still applies so we can measure extra sales.
+
 ## Customer permission and controls
 - Customers choose which kinds of messages they want: Stock alerts, Reorder reminders, Offers, or Pause all. We record when and where they said yes.
 - Opting out works immediately, including for messages already waiting to be sent.
@@ -80,7 +92,7 @@ Don't say "your usual" unless we're sure. No "guaranteed working". No fake count
 - Service-role-only tables (RLS enabled, no public policies, GRANT to service_role):
   - `marketing_consents`: customer, category, channel, status, source, consented_at, revoked_at
   - `marketing_preferences`: customer, timezone, paused
-  - `product_follows`: customer, country, type, source (explicit/purchase), expires_at
+  - `product_follows`: customer, country, type, source (explicit/purchase/viewed_sold_out), expires_at (48h for viewed), notified_restock_id
   - `marketing_assignments`: customer, experiment, arm (holdout/treatment/variant), stable
   - `marketing_messages`: customer, category, campaign, experiment, arm, idempotency_key (unique), status, provider message id, suppression_reason, sent_at
   - `marketing_clicks`: message, action, clicked_at
@@ -88,7 +100,9 @@ Don't say "your usual" unless we're sure. No "guaranteed working". No fake count
   - `customer_issues`: open complaint/refund/replacement flag used for suppression
 - Retention: message and click logs kept for a set period (e.g. 180 days), then cleaned up.
 - Shared server module `_shared/marketing-lifecycle.ts` handles stage priority, median gap with the minimum-history rule, interest expiry, caps and priority, quiet hours, and hash-based stable assignment. Each rule gets a unit test.
-- Uploads (upload-master, admin-bot) queue back-in-stock events. An hourly `marketing-scheduler` (protected by the cron secret) checks permission, suppression, caps, quiet hours and holdout, then sends through the existing rate-limited sender using the idempotency key.
+- The telegram-bot records a `viewed_sold_out` follow whenever a customer sees zero stock, and shows Notify me.
+- Uploads (upload-master, admin-bot) queue a restock event (country, type, qty, uploaded_at). A function triggered right after upload sends the alerts immediately. It doesn't wait for the hourly run.
+- Uploads also queue back-in-stock events. An hourly `marketing-scheduler` (protected by the cron secret) checks permission, suppression, caps, quiet hours and holdout, then sends through the existing rate-limited sender using the idempotency key.
 - The telegram-bot handles `mk:<msgId>:<action>` buttons (view, pause, stop, reorder), plus /alerts and /stopalerts. Opting out cancels queued messages.
 - Attribution links paid and delivered orders to messages within the window. Reports work out profit from order cost data, which needs product cost and fee inputs.
 - The daily-stock-broadcast is switched off by default once the pilot starts and replaced by an optional weekly summary.
