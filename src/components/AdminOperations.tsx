@@ -82,3 +82,36 @@ export function CustomerOverview({ customerId, onClose, apiFetch, baseUrl, refre
     </>}
   </DialogContent></Dialog>;
 }
+export function MarketingPanel({ apiFetch, baseUrl, refreshSignal = 0 }: Api) {
+  const [data, setData] = useState<any>(null), [error, setError] = useState(""), [loading, setLoading] = useState(false), [saving, setSaving] = useState(false);
+  const load = useCallback(async () => {
+    setLoading(true); setError("");
+    try { const r = await apiFetch(`${baseUrl}/admin-api?action=marketing_overview`); if (r.error) throw new Error(r.error); setData(r); }
+    catch (e) { setError(e instanceof Error ? e.message : "Could not load marketing"); } finally { setLoading(false); }
+  }, [apiFetch, baseUrl]);
+  useEffect(() => { load(); }, [load, refreshSignal]);
+  const update = async (patch: Record<string, unknown>) => {
+    setSaving(true); setError("");
+    try { const r = await apiFetch(`${baseUrl}/admin-api?action=marketing_settings`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch) }); if (r.error) throw new Error(r.error); await load(); }
+    catch (e) { setError(e instanceof Error ? e.message : "Could not save"); } finally { setSaving(false); }
+  };
+  const s = data?.settings, t = data?.totals, c = data?.comparison;
+  const rate = (x: any) => x?.customers ? `${((x.buyers / x.customers) * 100).toFixed(1)}%` : "—";
+  return <section className="space-y-4" aria-label="Marketing">
+    <div className="flex flex-wrap justify-between items-center gap-3"><div><h2 className="text-xl font-bold">Restock alerts</h2><p className="text-xs text-muted-foreground mt-1">Last 30 days. Alerts go only to people who tapped Notify me, recently checked a sold-out item, or VIP buyers.</p></div><Button variant="outline" onClick={load} disabled={loading}><RefreshCw className={loading ? "animate-spin" : ""} />Refresh</Button></div>
+    {error && <p role="alert" className="text-destructive text-sm">{error}</p>}
+    {s && <div className="flex flex-wrap gap-4 items-center py-3 border-y border-border text-sm">
+      <label className="flex gap-2 items-center"><input type="checkbox" checked={s.restock_alerts_enabled} disabled={saving} onChange={e => update({ restock_alerts_enabled: e.target.checked })} />Restock alerts on</label>
+      <label className="flex gap-2 items-center"><input type="checkbox" checked={s.daily_broadcast_enabled} disabled={saving} onChange={e => update({ daily_broadcast_enabled: e.target.checked })} />Daily 9 AM broadcast to everyone</label>
+      <span className="text-muted-foreground">Limit {s.daily_cap}/day · {s.weekly_cap}/week · quiet {s.quiet_start_hour}:00–{s.quiet_end_hour}:00 IST · holdout {s.holdout_percent}%</span>
+    </div>}
+    <div className="grid grid-cols-2 md:grid-cols-5 gap-4">{[["Sent", t?.sent], ["Tapped", t?.tapped], ["Waiting for alerts", t?.subscribers], ["Stopped alerts", t?.paused], ["VIP customers", data?.vips?.length]].map(([k, v]) => <div key={k as string}><p className="text-xs text-muted-foreground">{k}</p><p className="text-2xl font-bold mt-1">{v ?? "—"}</p></div>)}</div>
+    <h3 className="font-semibold pt-2">Did alerts bring extra sales?</h3>
+    <DataTable headings={["Group", "Customers", "Bought within 24h", "Rate", "Revenue"]} rows={c ? [["Got the alert", c.treatment.customers, c.treatment.buyers, rate(c.treatment), money(c.treatment.revenue)], ["Holdout (no alert)", c.holdout.customers, c.holdout.buyers, rate(c.holdout), money(c.holdout.revenue)]] : []} />
+    <p className="text-xs text-muted-foreground">Purchases within 24 hours are "attributed", not proof the alert caused them. Compare with the holdout group, and wait for more data before drawing conclusions.</p>
+    <h3 className="font-semibold pt-2">Recent restocks</h3>
+    <DataTable headings={["Uploaded", "Country / Type", "Added", "Result"]} rows={(data?.events || []).map((e: any) => [time(e.uploaded_at), `${e.country} · ${e.account_type}`, e.qty_added, e.summary ? Object.entries(e.summary).map(([k, v]) => `${label(k)}: ${v}`).join(", ") : "Sending…"])} />
+    <h3 className="font-semibold pt-2">VIP customers</h3>
+    <DataTable headings={["Customer", "Orders (90d)", "Spend (90d)", "Last purchase"]} rows={(data?.vips || []).slice(0, 50).map((v: any) => [v.customer_id, v.orders_90d, money(v.spend_90d), time(v.last_purchase)])} />
+  </section>;
+}

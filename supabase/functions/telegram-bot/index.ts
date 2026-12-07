@@ -887,6 +887,43 @@ Deno.serve(async (req) => {
     }
 
     // ════════════════════════════════════════════
+    // 📣 Marketing alert buttons + alert preferences
+    // ════════════════════════════════════════════
+    if (input === "/stopalerts" || input === "/startalerts") {
+      const paused = input === "/stopalerts";
+      await supabase.from("marketing_preferences").upsert({ chat_id: chatId, paused, updated_at: new Date().toISOString() });
+      if (paused) await supabase.from("stock_alerts").delete().eq("chat_id", chatId);
+      await sendMsg(BOT_TOKEN, chatId, paused
+        ? "🔕 Theek hai, ab aapko koi stock alert nahi bhejenge. Dobara chahiye toh /startalerts bhejo."
+        : "🔔 Done! Ab restock hone par aapko alert milega. Band karna ho toh /stopalerts bhejo.", undefined, lang);
+      return new Response(JSON.stringify({ ok: true }), { headers: corsHeaders });
+    }
+    if (input.startsWith("mk:")) {
+      const [, msgId, action] = input.split(":");
+      if (!/^[0-9a-f-]{36}$/i.test(msgId || "")) return new Response(JSON.stringify({ ok: true }), { headers: corsHeaders });
+      const { data: msg } = await supabase.from("marketing_messages").select("id, chat_id, restock_id").eq("id", msgId).maybeSingle();
+      if (!msg || msg.chat_id !== chatId) return new Response(JSON.stringify({ ok: true }), { headers: corsHeaders });
+      await supabase.from("marketing_clicks").insert({ message_id: msg.id, action: String(action).slice(0, 20) });
+      const { data: ev } = msg.restock_id ? await supabase.from("restock_events").select("country, account_type").eq("id", msg.restock_id).maybeSingle() : { data: null };
+      if (action === "buy" && ev) {
+        input = `country_${ev.country}`;
+      } else if (action === "notify" && ev) {
+        await supabase.from("stock_alerts").upsert({ chat_id: chatId, country: ev.country, account_type: ev.account_type, notified: false }, { onConflict: "chat_id,country,account_type" });
+        await supabase.from("marketing_preferences").upsert({ chat_id: chatId, paused: false, updated_at: new Date().toISOString() });
+        await sendMsg(BOT_TOKEN, chatId, "🔔 Ho gaya! Agli baar restock hote hi aapko message kar denge.", undefined, lang);
+        return new Response(JSON.stringify({ ok: true }), { headers: corsHeaders });
+      } else if (action === "stop") {
+        await supabase.from("marketing_preferences").upsert({ chat_id: chatId, paused: true, updated_at: new Date().toISOString() });
+        await supabase.from("stock_alerts").delete().eq("chat_id", chatId);
+        await sendMsg(BOT_TOKEN, chatId, "🔕 Alerts band kar diye. Dobara chahiye toh /startalerts bhejo.", undefined, lang);
+        return new Response(JSON.stringify({ ok: true }), { headers: corsHeaders });
+      } else {
+        await sendMsg(BOT_TOKEN, chatId, "👍 Theek hai, koi baat nahi.", undefined, lang);
+        return new Response(JSON.stringify({ ok: true }), { headers: corsHeaders });
+      }
+    }
+
+    // ════════════════════════════════════════════
     // 🌍 Country Selection
     // ════════════════════════════════════════════
     if (input.startsWith("country_")) {
@@ -901,6 +938,12 @@ Deno.serve(async (req) => {
       const stock = await getStock(supabase, code);
 
       await supabase.from("conversation_states").update({ state: "awaiting_type", selected_country: code, updated_at: new Date().toISOString() }).eq("chat_id", chatId);
+
+      // Remember sold-out checks so this customer gets one alert when stock returns
+      const soldOut = [stock.regular === 0 ? "regular" : null, stock.aged === 0 ? "aged" : null].filter(Boolean);
+      if (soldOut.length && !chatId.startsWith("web_")) {
+        await supabase.from("marketing_views").insert(soldOut.map(t => ({ chat_id: chatId, country: code, account_type: t })));
+      }
 
       const regNote = stock.regular > 20 ? "" : stock.regular > 0 ? `\n│  ⚠️ _${t("limited_stock", lang)}_` : `\n│  🚫 _${t("currently_unavailable", lang)}_`;
       const agedNote = stock.aged > 20 ? "" : stock.aged > 0 ? `\n│  ⚠️ _${t("limited_stock", lang)}_` : `\n│  🚫 _${t("currently_unavailable", lang)}_`;

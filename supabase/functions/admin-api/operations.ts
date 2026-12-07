@@ -1,4 +1,5 @@
 import { pageBounds, readAllRows } from "../_shared/admin-operations.ts";
+import { vipsFor } from "../_shared/marketing.ts";
 import { buildActionQueue, buildStockPlan, fulfillment } from "../_shared/admin-planning.ts";
 
 export async function operationsAdmin(req: Request, db: any, headers: Record<string, string>) {
@@ -21,7 +22,37 @@ export async function operationsAdmin(req: Request, db: any, headers: Record<str
     }
     return json({ success: true });
   }
+  if (req.method === "POST" && action === "marketing_settings") {
+    const b = await req.json(), int = (v: unknown, lo: number, hi: number) => Number.isInteger(v) && (v as number) >= lo && (v as number) <= hi;
+    const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
+    for (const k of ["restock_alerts_enabled", "daily_broadcast_enabled"]) if (k in b) { if (typeof b[k] !== "boolean") return json({ error: `${k} must be on or off` }, 400); patch[k] = b[k]; }
+    const ranges: Record<string, [number, number]> = { daily_cap: [0, 20], weekly_cap: [0, 100], holdout_percent: [0, 50], vip_lead_seconds: [0, 120], viewed_window_hours: [1, 168], quiet_start_hour: [0, 23], quiet_end_hour: [0, 23] };
+    for (const [k, [lo, hi]] of Object.entries(ranges)) if (k in b) { if (!int(b[k], lo, hi)) return json({ error: `${k} must be ${lo}–${hi}` }, 400); patch[k] = b[k]; }
+    const { error } = await db.from("marketing_settings").update(patch).eq("id", 1);
+    if (error) throw error;
+    return json({ success: true });
+  }
   if (req.method !== "GET") return null;
+  if (action === "marketing_overview") {
+    const since = new Date(Date.now() - 30 * 86_400_000).toISOString();
+    const [{ data: settings }, { data: events }, messages, clicks, orders, { count: subscribers }, { count: paused }] = await Promise.all([
+      db.from("marketing_settings").select("*").eq("id", 1).single(),
+      db.from("restock_events").select("*").order("uploaded_at", { ascending: false }).limit(20),
+      all("marketing_messages", "id,chat_id,audience,arm,status,suppression_reason,created_at,sent_at,restock_id", q => q.gte("created_at", since)),
+      all("marketing_clicks", "message_id,action", q => q.gte("clicked_at", since)),
+      all("orders", "customer_id,country,account_type,amount,status,delivered_at,created_at", q => q.eq("status", "delivered").gte("delivered_at", new Date(Date.now() - 90 * 86_400_000).toISOString())),
+      db.from("stock_alerts").select("id", { count: "exact", head: true }).eq("notified", false),
+      db.from("marketing_preferences").select("chat_id", { count: "exact", head: true }).eq("paused", true),
+    ]);
+    const clickSet = new Set(clicks.map((c: any) => c.message_id));
+    const buyers = (arm: string) => { const ms = messages.filter((m: any) => m.arm === arm && (arm === "holdout" || m.status === "sent")); let n = 0, rev = 0; for (const m of ms) { const t = Date.parse(m.created_at); const hit = orders.filter((o: any) => o.customer_id === m.chat_id && Date.parse(o.delivered_at) >= t && Date.parse(o.delivered_at) - t < 86_400_000); if (hit.length) { n++; rev += hit.reduce((s: number, o: any) => s + Number(o.amount || 0), 0); } } return { customers: ms.length, buyers: n, revenue: rev }; };
+    const byStatus: Record<string, number> = {}; for (const m of messages) { const k = m.suppression_reason || m.status; byStatus[k] = (byStatus[k] || 0) + 1; }
+    const byAudience: Record<string, number> = {}; for (const m of messages) if (m.status === "sent") byAudience[m.audience] = (byAudience[m.audience] || 0) + 1;
+    const vipIds = new Set<string>(); const pairs = new Set(orders.map((o: any) => `${o.country}|${o.account_type || "regular"}`));
+    for (const p of pairs) { const [c, t] = (p as string).split("|"); vipsFor(orders, c, t, Date.now()).forEach(id => vipIds.add(id)); }
+    const vips = [...vipIds].map(id => { const os = orders.filter((o: any) => o.customer_id === id); return { customer_id: id, orders_90d: os.length, spend_90d: os.reduce((s: number, o: any) => s + Number(o.amount || 0), 0), last_purchase: os.map((o: any) => o.delivered_at).sort().pop() }; }).sort((a, b) => b.spend_90d - a.spend_90d);
+    return json({ settings, events: events || [], totals: { messages: messages.length, sent: messages.filter((m: any) => m.status === "sent").length, tapped: messages.filter((m: any) => clickSet.has(m.id)).length, by_status: byStatus, by_audience: byAudience, subscribers: subscribers || 0, paused: paused || 0 }, comparison: { treatment: buyers("treatment"), holdout: buyers("holdout") }, vips });
+  }
   if (action === "stock_plan") {
     const days = Number(url.searchParams.get("days") || 7);
     if (![7, 30].includes(days)) return json({ error: "Choose 7 or 30 days" }, 400);

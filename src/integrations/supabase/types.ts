@@ -397,6 +397,169 @@ export type Database = {
         }
         Relationships: []
       }
+      marketing_clicks: {
+        Row: {
+          action: string
+          clicked_at: string
+          id: string
+          message_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          action: string
+          clicked_at?: string
+          id?: string
+          message_id: string
+        }
+        Update: {
+          action?: string
+          clicked_at?: string
+          id?: string
+          message_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "marketing_clicks_message_id_fkey"
+            columns: ["message_id"]
+            isOneToOne: false
+            referencedRelation: "marketing_messages"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      marketing_messages: {
+        Row: {
+          arm: string
+          audience: string | null
+          category: string
+          chat_id: string
+          created_at: string
+          id: string
+          idempotency_key: string
+          provider_message_id: string | null
+          restock_id: string | null
+          sent_at: string | null
+          status: string
+          suppression_reason: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          arm?: string
+          audience?: string | null
+          category: string
+          chat_id: string
+          created_at?: string
+          id?: string
+          idempotency_key: string
+          provider_message_id?: string | null
+          restock_id?: string | null
+          sent_at?: string | null
+          status?: string
+          suppression_reason?: string | null
+        }
+        Update: {
+          arm?: string
+          audience?: string | null
+          category?: string
+          chat_id?: string
+          created_at?: string
+          id?: string
+          idempotency_key?: string
+          provider_message_id?: string | null
+          restock_id?: string | null
+          sent_at?: string | null
+          status?: string
+          suppression_reason?: string | null
+        }
+        Relationships: []
+      }
+      marketing_preferences: {
+        Row: {
+          chat_id: string
+          paused: boolean
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          chat_id: string
+          paused?: boolean
+          updated_at?: string
+        }
+        Update: {
+          chat_id?: string
+          paused?: boolean
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      marketing_settings: {
+        Row: {
+          daily_broadcast_enabled: boolean
+          daily_cap: number
+          holdout_percent: number
+          id: number
+          quiet_end_hour: number
+          quiet_start_hour: number
+          restock_alerts_enabled: boolean
+          updated_at: string
+          viewed_window_hours: number
+          vip_lead_seconds: number
+          weekly_cap: number
+        }
+        ComputedFields: never
+        Insert: {
+          daily_broadcast_enabled?: boolean
+          daily_cap?: number
+          holdout_percent?: number
+          id?: number
+          quiet_end_hour?: number
+          quiet_start_hour?: number
+          restock_alerts_enabled?: boolean
+          updated_at?: string
+          viewed_window_hours?: number
+          vip_lead_seconds?: number
+          weekly_cap?: number
+        }
+        Update: {
+          daily_broadcast_enabled?: boolean
+          daily_cap?: number
+          holdout_percent?: number
+          id?: number
+          quiet_end_hour?: number
+          quiet_start_hour?: number
+          restock_alerts_enabled?: boolean
+          updated_at?: string
+          viewed_window_hours?: number
+          vip_lead_seconds?: number
+          weekly_cap?: number
+        }
+        Relationships: []
+      }
+      marketing_views: {
+        Row: {
+          account_type: string
+          chat_id: string
+          country: string
+          id: string
+          viewed_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          account_type: string
+          chat_id: string
+          country: string
+          id?: string
+          viewed_at?: string
+        }
+        Update: {
+          account_type?: string
+          chat_id?: string
+          country?: string
+          id?: string
+          viewed_at?: string
+        }
+        Relationships: []
+      }
       orders: {
         Row: {
           account_type: string
@@ -585,6 +748,37 @@ export type Database = {
             referencedColumns: ["order_id"]
           },
         ]
+      }
+      restock_events: {
+        Row: {
+          account_type: string
+          country: string
+          id: string
+          processed_at: string | null
+          qty_added: number
+          summary: Json | null
+          uploaded_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          account_type: string
+          country: string
+          id?: string
+          processed_at?: string | null
+          qty_added?: number
+          summary?: Json | null
+          uploaded_at?: string
+        }
+        Update: {
+          account_type?: string
+          country?: string
+          id?: string
+          processed_at?: string | null
+          qty_added?: number
+          summary?: Json | null
+          uploaded_at?: string
+        }
+        Relationships: []
       }
       sell_pricing: {
         Row: {

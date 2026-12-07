@@ -996,6 +996,18 @@ Deno.serve(async (req) => {
       const { data: state } = await supabase.from("conversation_states")
         .select("*").eq("chat_id", `admin_${chatId}`).single();
       if (state?.state === "restock_awaiting_files") {
+        if (state.selected_country && state.updated_at) {
+          const restockType = state.selected_type === "aged" ? "aged" : "regular";
+          const { count: added } = await supabase.from("account_inventory").select("id", { count: "exact", head: true })
+            .eq("country", state.selected_country).eq("account_type", restockType).gte("created_at", state.updated_at);
+          if (added) {
+            await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/restock-alerts`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json", Authorization: `Bearer ${Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")}` },
+              body: JSON.stringify({ country: state.selected_country, account_type: restockType, qty_added: added }),
+            }).catch((e) => console.error("restock-alerts trigger failed:", e));
+          }
+        }
         await supabase.from("conversation_states").update({
           state: "idle", selected_country: null, selected_type: null, updated_at: new Date().toISOString(),
         }).eq("chat_id", `admin_${chatId}`);

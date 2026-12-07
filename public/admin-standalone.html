@@ -152,8 +152,10 @@
     <button class="tab" data-tab="broadcast">📢 Broadcast</button>
     <button class="tab" data-tab="needs_action">⚠ Needs action</button>
     <button class="tab" data-tab="stock_planning">📈 Stock planning</button>
+    <button class="tab" data-tab="marketing">📣 Marketing</button>
   </div>
 
+  <div id="tab-marketing" class="tab-content hidden"><h2>Restock alerts</h2><p class="input-label">Last 30 days. Alerts go only to Notify-me customers, recent sold-out viewers and VIP buyers.</p><div class="ops-inline"><label><input type="checkbox" id="mkAlerts" onchange="saveMarketing({restock_alerts_enabled:this.checked})"> Restock alerts on</label><label><input type="checkbox" id="mkDaily" onchange="saveMarketing({daily_broadcast_enabled:this.checked})"> Daily 9 AM broadcast to everyone</label><button class="btn btn-secondary" onclick="fetchMarketing()">↻ Refresh</button></div><div id="mkBody"></div></div>
   <div id="tab-stock_planning" class="tab-content hidden"><h2>Stock planning</h2><div id="stockSummary" class="ops-summary"></div><div class="ops-inline"><input class="input" aria-label="Search stock" placeholder="Country or type" oninput="stockSearch=this.value;renderStockPlan()"><select class="input" aria-label="Stock demand period" onchange="stockDays=Number(this.value);fetchStockPlan()"><option value="7">Last 7 days</option><option value="30">Last 30 days</option></select><label><input type="checkbox" onchange="stockLow=this.checked;renderStockPlan()"> Low stock / shortages</label><button class="btn btn-secondary" onclick="fetchStockPlan()">↻ Refresh</button></div><div id="stockPlanList"></div><p class="input-label">Coverage estimate uses delivered quantities and delivery dates; available stock is reduced by the current payment-review and approved backlog.</p></div>
   <div id="tab-needs_action" class="tab-content hidden"><h2>Needs action</h2><div id="actionSummary" class="ops-summary"></div><div class="ops-inline"><input class="input" aria-label="Search needs action" placeholder="Order, customer or payment ID" onchange="opsSearch=this.value;opsPage=1;fetchNeedsAction()"><select class="input" aria-label="Action category" onchange="opsKind=this.value;opsPage=1;fetchNeedsAction()"><option value="all">All categories</option><option value="orders">Orders</option><option value="topups">Pending top-ups</option><option value="payments">Payment discrepancies</option><option value="events">Unmatched events</option></select><button class="btn btn-secondary" onclick="fetchNeedsAction()">↻ Refresh</button></div><div id="actionList"></div><div id="actionPaging"></div></div>
   <!-- DASHBOARD -->
@@ -431,6 +433,7 @@ async function loadTabData(tab) {
   if(tab==='wallets') return Promise.all([fetchTopups(),...(document.getElementById('walletLookup').value.trim()?[lookupWallet()]:[])]);
   if(tab==='broadcast') return fetchAudience();
   if(tab==='stock_planning') return fetchStockPlan();
+  if(tab==='marketing') return fetchMarketing();
   if(tab==='needs_action') return fetchNeedsAction();
 }
 
@@ -808,6 +811,21 @@ function changePage(kind,delta) {
   pages[kind]+=delta;selectedInvIds.clear();
   ({orders:fetchOrders,inventory:fetchInventoryList,customers:fetchCustomers,topups:fetchTopups})[kind]();
 }
+async function fetchMarketing(){
+  const box=document.getElementById('mkBody');box.textContent='Loading…';
+  try{const r=await apiFetch(`${BASE_URL}/admin-api?action=marketing_overview`);if(r.error)throw new Error(r.error);
+    document.getElementById('mkAlerts').checked=r.settings.restock_alerts_enabled;document.getElementById('mkDaily').checked=r.settings.daily_broadcast_enabled;
+    const esc=v=>String(v??'—').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+    const rate=x=>x.customers?(x.buyers/x.customers*100).toFixed(1)+'%':'—';const t=r.totals,c=r.comparison;
+    box.innerHTML=`<div class="ops-summary"><div>Sent<b> ${t.sent}</b></div><div>Tapped<b> ${t.tapped}</b></div><div>Waiting for alerts<b> ${t.subscribers}</b></div><div>Stopped<b> ${t.paused}</b></div><div>VIPs<b> ${r.vips.length}</b></div></div>
+    <h3>Did alerts bring extra sales?</h3><table class="table"><tr><th>Group</th><th>Customers</th><th>Bought in 24h</th><th>Rate</th><th>Revenue</th></tr>
+    <tr><td>Got the alert</td><td>${c.treatment.customers}</td><td>${c.treatment.buyers}</td><td>${rate(c.treatment)}</td><td>₹${c.treatment.revenue}</td></tr>
+    <tr><td>Holdout (no alert)</td><td>${c.holdout.customers}</td><td>${c.holdout.buyers}</td><td>${rate(c.holdout)}</td><td>₹${c.holdout.revenue}</td></tr></table>
+    <h3>Recent restocks</h3><table class="table"><tr><th>Uploaded</th><th>Country / Type</th><th>Added</th><th>Result</th></tr>${r.events.map(e=>`<tr><td>${esc(new Date(e.uploaded_at).toLocaleString())}</td><td>${esc(e.country)} · ${esc(e.account_type)}</td><td>${esc(e.qty_added)}</td><td>${e.summary?esc(Object.entries(e.summary).map(([k,v])=>k.replace(/_/g,' ')+': '+v).join(', ')):'Sending…'}</td></tr>`).join('')||'<tr><td colspan="4">No restocks yet</td></tr>'}</table>
+    <h3>VIP customers</h3><table class="table"><tr><th>Customer</th><th>Orders (90d)</th><th>Spend (90d)</th><th>Last purchase</th></tr>${r.vips.slice(0,50).map(v=>`<tr><td>${esc(v.customer_id)}</td><td>${v.orders_90d}</td><td>₹${v.spend_90d}</td><td>${esc(new Date(v.last_purchase).toLocaleString())}</td></tr>`).join('')}</table>`;
+  }catch(e){box.textContent=e.message;}
+}
+async function saveMarketing(patch){try{const r=await apiFetch(`${BASE_URL}/admin-api?action=marketing_settings`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(patch)});if(r.error)throw new Error(r.error);showSuccess('Saved');}catch(e){showError(e.message);}fetchMarketing();}
 async function adminAction(body,query=false) {
   const result=await apiFetch(`${BASE_URL}/admin-api${query?"?action="+body.action:""}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   if(result.error) throw new Error(result.error);return result;

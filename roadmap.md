@@ -1,12 +1,9 @@
-# Confirmed security repairs
-- [x] Make wallet order payments atomic and idempotent.
-- [x] Atomically reserve stock and protect repeated delivery.
-- [x] Make seller credits and withdrawal holds atomic and ledger-backed.
-- [x] Encrypt stored Telegram sessions and preserve exports; live counts show zero legacy plaintext sessions.
-- [x] Replace browser-stored admin password with expiring tokens and timing-safe checks; login verified in both panels.
-- [x] Validate support requests and escape Telegram message input; support hello/reply verified.
-- [ ] Repair repository hygiene: .gitignore is platform-protected and cannot be edited; reported archive was not present.
-- [ ] Retire historical order-reset migration: the migration file is platform-managed and edit was refused.
-- [x] Test and deploy repairs; verify safe flows without real financial mutations.
-- Request limits remain unchanged, as requested.
-- Independently hosted standalone origins must be configured in ADMIN_ALLOWED_ORIGINS; no external host URL was provided.
+# Smart marketing plan
+- [x] Restock alert pilot: sold-out view tracking, Notify me, VIP early access, holdout, caps, quiet hours, stop alerts.
+- [x] Marketing section in both admin pages (toggles, results vs holdout, restocks, VIP list).
+- [x] Daily 9 AM broadcast to everyone switched off (can be turned back on in Marketing).
+- [ ] Website guarantee wording + replacement/refund rule: waiting for the owner's real policy.
+- [ ] First-order help message: waiting for the replacement/refund rule text.
+- [ ] Reorder reminders, lapsed-customer messages, weekly summary: next rollout stage, after pilot results.
+- [ ] Complaint tracking for suppression (currently only unconfirmed deliveries and blocked customers are excluded).
+- [ ] Profit tracking: needs product cost and payment-fee figures.

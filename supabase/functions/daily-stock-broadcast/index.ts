@@ -50,6 +50,13 @@ Deno.serve(async (req) => {
     }
   } catch {}
 
+  if (!preview) {
+    const { data: ms } = await supabase.from("marketing_settings").select("daily_broadcast_enabled").eq("id", 1).maybeSingle();
+    if (ms && !ms.daily_broadcast_enabled) {
+      return new Response(JSON.stringify({ skipped: "daily_broadcast_disabled" }), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
+    }
+  }
+
   try {
     // Aggregate stock by country & account type
     const { data: stock, error: stockErr } = await supabase
