@@ -5,6 +5,8 @@ export interface RestockCampaign {
   qty_added: number;
   uploaded_at: string;
   processed_at: string | null;
+  title?: string;
+  attribution_hours?: number;
 }
 
 export interface CampaignMessage {
@@ -16,6 +18,7 @@ export interface CampaignMessage {
   suppression_reason: string | null;
   created_at: string;
   sent_at: string | null;
+  attribution_hours?: number;
 }
 
 export interface CampaignClick {
@@ -25,6 +28,8 @@ export interface CampaignClick {
 }
 
 export interface CampaignOrder {
+  id?: string;
+  attributed_message_id?: string;
   customer_id: string;
   amount: number | null;
   currency: string | null;
@@ -45,7 +50,7 @@ function attributed(messages: CampaignMessage[], orders: CampaignOrder[], now: n
     if (!Number.isFinite(anchor)) continue;
     const hits = orders.filter(order => {
       const delivered = Date.parse(order.delivered_at || "");
-      return order.customer_id === message.chat_id && order.status === "delivered" && Number.isFinite(delivered) && delivered >= anchor && delivered < anchor + DAY && delivered <= now;
+      return (!order.attributed_message_id || order.attributed_message_id === message.id) && order.customer_id === message.chat_id && order.status === "delivered" && Number.isFinite(delivered) && delivered >= anchor && delivered < anchor + (message.attribution_hours ?? 24) * 3600000 && delivered <= now;
     });
     if (hits.length) buyers++;
     orderCount += hits.length;
@@ -75,6 +80,7 @@ function audienceMetrics(messages: CampaignMessage[], clicks: CampaignClick[], o
 }
 
 export function buildCampaignReport(campaign: RestockCampaign, messages: CampaignMessage[], clicks: CampaignClick[], orders: CampaignOrder[], now = Date.now()) {
+  const hours = campaign.attribution_hours ?? 24;
   const sentMessages = messages.filter(message => message.status === "sent");
   const sentIds = new Set(sentMessages.map(message => message.id));
   const campaignClicks = clicks.filter(click => sentIds.has(click.message_id));
@@ -84,8 +90,8 @@ export function buildCampaignReport(campaign: RestockCampaign, messages: Campaig
   const overallAttribution = attributed(sentMessages, orders, now);
 
   // Explicit subscribers were never randomized, so they must not enter the causal comparison.
-  const randomizedTreatment = messages.filter(message => message.audience !== "subscriber" && message.arm === "treatment" && message.status === "sent");
-  const holdout = messages.filter(message => message.audience !== "subscriber" && message.arm === "holdout" && message.status === "holdout");
+  const randomizedTreatment = hours === 0 ? [] : messages.filter(message => message.audience !== "subscriber" && message.arm === "treatment" && message.status === "sent");
+  const holdout = hours === 0 ? [] : messages.filter(message => message.audience !== "subscriber" && message.arm === "holdout" && message.status === "holdout");
   const treatment = attributed(randomizedTreatment, orders, now);
   const control = attributed(holdout, orders, now);
   const conversionDifference = treatment.buyer_rate === null || control.buyer_rate === null ? null : (treatment.buyer_rate - control.buyer_rate) * 100;
@@ -93,22 +99,24 @@ export function buildCampaignReport(campaign: RestockCampaign, messages: Campaig
 
   const anchors = messages.map(message => Date.parse(message.sent_at || message.created_at)).filter(Number.isFinite);
   const latestAnchor = anchors.length ? Math.max(...anchors) : Date.parse(campaign.uploaded_at);
-  const windowComplete = Number.isFinite(latestAnchor) && now >= latestAnchor + DAY;
+  const windowComplete = Number.isFinite(latestAnchor) && now >= latestAnchor + hours * 3600000;
   const notes: string[] = [];
+  if (hours === 0) notes.push("Service care is not a promotional experiment; purchase attribution and holdout comparison do not apply.");
   if (!messages.length) notes.push("No audience or alert outcomes were recorded for this restock.");
   if (!campaign.processed_at) notes.push("This restock is still processing; engagement totals may change.");
-  if (!windowComplete) notes.push("The 24-hour purchase-attribution window is still open; buyer totals are preliminary.");
+  if (!windowComplete) notes.push(`The ${hours}-hour purchase-attribution window is still open; buyer totals are preliminary.`);
   if (!control.customers) notes.push("There is no randomized holdout group, so incremental impact cannot be estimated.");
   else if (!treatment.customers) notes.push("There are no randomized sent-alert recipients to compare with the holdout group.");
   else if (treatment.customers < 30 || control.customers < 30) notes.push("At least one randomized group has fewer than 30 customers; treat the difference as directional, not conclusive.");
   const subscriberCount = messages.filter(message => message.audience === "subscriber").length;
-  if (subscriberCount) notes.push(`${subscriberCount} explicit Notify-me subscriber${subscriberCount === 1 ? " is" : "s are"} reported separately because subscribers are never held out.`);
+  if (subscriberCount) notes.push(`${subscriberCount} automatic stock subscriber${subscriberCount === 1 ? " is" : "s are"} reported separately because subscribers are never held out.`);
 
   return {
     campaign,
     generated_at: new Date(now).toISOString(),
     window: {
-      hours_observed: Math.round(Math.min(24, Math.max(0, (now - Date.parse(campaign.uploaded_at)) / 3_600_000)) * 10) / 10,
+      hours,
+      hours_observed: Math.round(Math.min(hours, Math.max(0, (now - Date.parse(campaign.uploaded_at)) / 3_600_000)) * 10) / 10,
       complete: windowComplete,
     },
     engagement: {
@@ -117,16 +125,16 @@ export function buildCampaignReport(campaign: RestockCampaign, messages: Campaig
       failed: messages.filter(message => message.status === "failed").length,
       suppressed: messages.filter(message => message.status === "suppressed").length,
       holdout: holdout.length,
-      queued: messages.filter(message => message.status === "queued").length,
+      queued: messages.filter(message => ["queued", "sending", "unconfirmed"].includes(message.status)).length,
       tapped,
       tap_rate: rate(tapped, sent),
       buyers_24h: overallAttribution.buyers,
       buyer_rate_24h: overallAttribution.buyer_rate,
       revenue: overallAttribution.revenue,
-      buy_clicks: uniqueAction("buy"),
+      buy_clicks: uniqueAction("buy") + uniqueAction("checkout"),
       notify_clicks: uniqueAction("notify"),
       stop_clicks: uniqueAction("stop"),
-      by_audience: Object.fromEntries(["subscriber", "viewed", "vip"].map(audience => [audience, audienceMetrics(messages.filter(message => message.audience === audience), campaignClicks, orders, now)])),
+      by_audience: Object.fromEntries(["subscriber", "viewed", "vip", "lifecycle"].map(audience => [audience, audienceMetrics(messages.filter(message => message.audience === audience), campaignClicks, orders, now)])),
     },
     comparison: {
       treatment,
@@ -152,7 +160,7 @@ export function campaignPrompt(report: CampaignReport) {
     definitions: {
       tap_rate: "Unique sent messages with at least one button tap divided by alerts sent; Telegram reads are unavailable.",
       button_action_counts: "Unique sent messages associated with each action; repeated clicks of the same action on one message count once.",
-      buyers_24h: "Unique recipients with at least one delivered order within 24 hours of the alert timestamp, or assignment timestamp for holdout recipients.",
+      buyers_24h: "Unique recipients with an attributed delivered order inside the supplied attribution window; legacy field name retained. Each order belongs to the most recent eligible message or holdout assignment only.",
       revenue: "Delivered-order revenue inside that 24-hour window, separated by currency; attributed revenue is not necessarily incremental revenue.",
       relative_lift: "(Treatment buyer rate - holdout buyer rate) / holdout buyer rate; null when unavailable or the holdout rate is zero.",
     },

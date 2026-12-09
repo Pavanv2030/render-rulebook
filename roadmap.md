@@ -4,7 +4,9 @@
 - [x] Daily 9 AM broadcast to everyone switched off (can be turned back on in Marketing).
 - [x] Campaign Insights tab: selected-restock metrics, holdout comparison, and admin-only AI explanations in both admin panels.
 - [ ] Website guarantee wording + replacement/refund rule: waiting for the owner's real policy.
-- [ ] First-order help message: waiting for the replacement/refund rule text.
-- [ ] Reorder reminders, lapsed-customer messages, weekly summary: next rollout stage, after pilot results.
-- [ ] Complaint tracking for suppression (currently only unconfirmed deliveries and blocked customers are excluded).
+- [x] First-order care: working support check-in, without invented replacement/refund promises.
+- [x] Full lifecycle campaigns: segmentation, scheduler, transactional send claims, prospect/checkout/care/repeat/VIP/win-back/digest.
+- [x] Both admin panels: campaign controls, previews, issues, histories and lifecycle Insights.
+- [x] Verify and deploy scheduler; dry run, test sends and controlled activation.
+- [x] Complaint/refund/replacement/delivery issue tracking and promotional suppression in both admin panels.
 - [ ] Profit tracking: needs product cost and payment-fee figures.

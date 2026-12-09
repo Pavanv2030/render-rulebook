@@ -1,3 +1,4 @@
+import { lifecycleAdmin, lifecycleCustomer } from "../_shared/lifecycle-admin.ts";
 import { pageBounds, readAllRows } from "../_shared/admin-operations.ts";
 import { vipsFor } from "../_shared/marketing.ts";
 import { buildActionQueue, buildStockPlan, fulfillment } from "../_shared/admin-planning.ts";
@@ -7,22 +8,29 @@ import { campaignAiFailure, explainCampaign } from "../_shared/campaign-ai.ts";
 export async function operationsAdmin(req: Request, db: any, headers: Record<string, string>) {
   const url = new URL(req.url), action = url.searchParams.get("action");
   const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { ...headers, "Content-Type": "application/json" } });
+  const lifecycleResponse = await lifecycleAdmin(req, db, json);
+  if (lifecycleResponse) return lifecycleResponse;
   const all = (table: string, columns = "*", filter?: (q: any) => any) => readAllRows(() => {
     const q = db.from(table).select(columns).order(table === "razorpay_payments" ? "razorpay_order_id" : table === "stock_planning_rules" ? "country" : "id");
     return filter ? filter(q) : q;
   });
   const loadCampaignReport = async (restockId: string) => {
-    const { data: campaign, error } = await db.from("restock_events").select("id,country,account_type,qty_added,uploaded_at,processed_at").eq("id", restockId).maybeSingle();
+    const { data: restock, error } = await db.from("restock_events").select("id,country,account_type,qty_added,uploaded_at,processed_at").eq("id", restockId).maybeSingle();
     if (error) throw error;
-    if (!campaign) return null;
-    const messages = await all("marketing_messages", "id,chat_id,audience,arm,status,suppression_reason,created_at,sent_at", q => q.eq("restock_id", restockId));
+    const {data:run,error:runError} = restock ? {data:null,error:null} : await db.from("lifecycle_runs").select("*,lifecycle_campaigns(title)").eq("id",restockId).maybeSingle();
+    if(runError)throw runError;
+    if (!restock && !run) return null;
+    const campaign=restock || {id:run.id,title:run.lifecycle_campaigns?.title||run.campaign_key,country:"All",account_type:run.campaign_key,qty_added:0,uploaded_at:run.started_at,processed_at:run.completed_at,attribution_hours:run.campaign_key==="care"?0:168};
+    const messages = await all("marketing_messages", "id,chat_id,audience,arm,status,suppression_reason,created_at,sent_at,attribution_hours", q => restock ? q.eq("restock_id", restockId) : q.eq("run_id",restockId));
     const messageIds = messages.map((message: any) => message.id);
     const customerIds = [...new Set(messages.map((message: any) => message.chat_id))];
     const earliest = messages.reduce((value: string, message: any) => message.created_at < value ? message.created_at : value, campaign.uploaded_at);
     const [clicks, orders] = await Promise.all([
       messageIds.length ? all("marketing_clicks", "message_id,action,clicked_at", q => q.in("message_id", messageIds)) : [],
-      customerIds.length ? all("orders", "customer_id,amount,currency,status,delivered_at", q => q.in("customer_id", customerIds).eq("status", "delivered").gte("delivered_at", earliest)) : [],
+      customerIds.length ? all("orders", "id,customer_id,amount,currency,status,delivered_at", q => q.in("customer_id", customerIds).eq("status", "delivered").gte("delivered_at", earliest)) : [],
     ]);
+    const competing=customerIds.length?await all("marketing_messages","id,chat_id,status,created_at,sent_at,attribution_hours",q=>q.in("chat_id",customerIds).in("status",["sent","holdout"]).gt("attribution_hours",0).gte("created_at",new Date(Date.parse(earliest)-168*3600000).toISOString())):[];
+    for(const order of orders){const delivered=Date.parse(order.delivered_at);const hits=competing.filter((m:any)=>m.chat_id===order.customer_id&&delivered>=Date.parse(m.sent_at||m.created_at)&&delivered<Date.parse(m.sent_at||m.created_at)+(m.attribution_hours||24)*3600000).sort((a:any,b:any)=>Date.parse(b.sent_at||b.created_at)-Date.parse(a.sent_at||a.created_at)||a.id.localeCompare(b.id));order.attributed_message_id=hits[0]?.id||"unattributed";}
     return buildCampaignReport(campaign, messages, clicks, orders);
   };
   if (req.method === "POST" && action === "marketing_campaign_explain") {
@@ -55,17 +63,22 @@ export async function operationsAdmin(req: Request, db: any, headers: Record<str
     const b = await req.json(), int = (v: unknown, lo: number, hi: number) => Number.isInteger(v) && (v as number) >= lo && (v as number) <= hi;
     const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
     for (const k of ["restock_alerts_enabled", "daily_broadcast_enabled"]) if (k in b) { if (typeof b[k] !== "boolean") return json({ error: `${k} must be on or off` }, 400); patch[k] = b[k]; }
-    const ranges: Record<string, [number, number]> = { daily_cap: [0, 20], weekly_cap: [0, 100], holdout_percent: [0, 50], vip_lead_seconds: [0, 120], viewed_window_hours: [1, 168], quiet_start_hour: [0, 23], quiet_end_hour: [0, 23] };
+    const ranges: Record<string, [number, number]> = { interval_min_days: [1, 30], interval_max_days: [1, 365], daily_cap: [0, 20], weekly_cap: [0, 100], holdout_percent: [0, 50], vip_lead_seconds: [0, 120], viewed_window_hours: [1, 168], quiet_start_hour: [0, 23], quiet_end_hour: [0, 23] };
     for (const [k, [lo, hi]] of Object.entries(ranges)) if (k in b) { if (!int(b[k], lo, hi)) return json({ error: `${k} must be ${lo}–${hi}` }, 400); patch[k] = b[k]; }
+    const {data:old,error:readError}=await db.from("marketing_settings").select("interval_min_days,interval_max_days").eq("id",1).single();if(readError)throw readError;
+    if(Number(patch.interval_min_days??old.interval_min_days)>Number(patch.interval_max_days??old.interval_max_days))return json({error:"Minimum interval cannot exceed maximum"},400);
     const { error } = await db.from("marketing_settings").update(patch).eq("id", 1);
     if (error) throw error;
+    await db.from("marketing_audit").insert({action:"shared_settings",detail:patch});
     return json({ success: true });
   }
   if (req.method !== "GET") return null;
   if (action === "marketing_campaigns") {
     const { data, error } = await db.from("restock_events").select("id,country,account_type,qty_added,uploaded_at,processed_at").order("uploaded_at", { ascending: false }).limit(100);
     if (error) throw error;
-    return json({ campaigns: data || [] });
+    const {data:runs,error:runError}=await db.from("lifecycle_runs").select("*,lifecycle_campaigns(title)").order("started_at",{ascending:false}).limit(100);if(runError)throw runError;
+    const scheduled=(runs||[]).map((r:any)=>({id:r.id,title:r.lifecycle_campaigns?.title||r.campaign_key,country:"All",account_type:r.campaign_key,qty_added:0,uploaded_at:r.started_at,processed_at:r.completed_at,attribution_hours:r.campaign_key==="care"?0:168}));
+    return json({ campaigns: [...(data||[]),...scheduled].sort((a:any,b:any)=>b.uploaded_at.localeCompare(a.uploaded_at)).slice(0,100) });
   }
   if (action === "marketing_campaign") {
     const restockId = url.searchParams.get("restock_id") || "";
@@ -124,7 +137,7 @@ export async function operationsAdmin(req: Request, db: any, headers: Record<str
       sections[key].sort((a: any, b: any) => b.created_at.localeCompare(a.created_at));
       totals[key] = sections[key].length; sections[key] = sections[key].slice(paging.start, paging.end + 1);
     }
-    return json({ customer: customerResult.data || { telegram_id: id, first_name: null, username: null }, wallet: walletResult.data || { balance_inr: 0, balance_usdt: 0 }, ...sections, totals, stats: { orders: orders.length, delivered: orders.filter(o => o.status === "delivered").length, spent_inr: orders.filter(o => o.status === "delivered" && o.currency === "INR").reduce((a, o) => a + Number(o.amount), 0), spent_usdt: orders.filter(o => o.status === "delivered" && o.currency === "USDT").reduce((a, o) => a + Number(o.amount), 0) } });
+    return json({ lifecycle: await lifecycleCustomer(db, id, orders), customer: customerResult.data || { telegram_id: id, first_name: null, username: null }, wallet: walletResult.data || { balance_inr: 0, balance_usdt: 0 }, ...sections, totals, stats: { orders: orders.length, delivered: orders.filter(o => o.status === "delivered").length, spent_inr: orders.filter(o => o.status === "delivered" && o.currency === "INR").reduce((a, o) => a + Number(o.amount), 0), spent_usdt: orders.filter(o => o.status === "delivered" && o.currency === "USDT").reduce((a, o) => a + Number(o.amount), 0) } });
   }
   return null;
 }

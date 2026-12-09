@@ -57,6 +57,13 @@
       "when": 1796626969220,
       "tag": "0007_marketing_restock_pilot",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796783607995,
+      "tag": "0008_lifecycle_campaigns",
+      "breakpoints": true
     }
   ]
 }

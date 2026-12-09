@@ -69,13 +69,13 @@ export function restockMessage(a: Audience, v: { name?: string | null; flag: str
   const name = v.name?.trim() || "dost";
   const item = `${v.flag} ${v.country} ${v.type}`;
   if (a === "vip") return `👑 ${name}, aapke liye early access\n\n${item} abhi restock hua hai: ${v.qty} accounts, ${v.price} per account.\n\nAap hamare regular buyer ho, isliye aapko sabse pehle bata rahe hain.`;
-  if (a === "viewed") return `👋 Hi ${name}, aapne haal hi mein ${item} check kiya tha.\n\nAb wapas aa gaya hai: ${v.qty} accounts, ${v.price} per account, ${v.ago} pehle add hue.\n\nYe sirf ek baar ka message hai. Aage bhi chahiye toh "Haan, Bata Dena" dabao.`;
+  if (a === "viewed") return `👋 Hi ${name}, aapne haal hi mein ${item} check kiya tha.\n\nAb wapas aa gaya hai: ${v.qty} accounts, ${v.price} per account, ${v.ago} pehle add hue.\n\nYe sirf ek baar ka message hai. Messages band karne ke liye neeche tap karo.`;
   return `✅ ${name}, stock wapas aa gaya!\n\n📦 ${item}: ${v.qty} accounts, ${v.ago} pehle add hue\n💰 ${v.price} per account\n\nStock reserve nahi hota, zaroorat ho toh jaldi check kar lo.`;
 }
 
 export function restockButtons(a: Audience, msgId: string) {
   const buy = { text: "🛒 Abhi Buy Karo", callback_data: `mk:${msgId}:buy` };
-  if (a === "viewed") return { inline_keyboard: [[buy], [{ text: "🔔 Haan, Bata Dena", callback_data: `mk:${msgId}:notify` }, { text: "🔕 Nahi Chahiye", callback_data: `mk:${msgId}:no` }]] };
+  if (a === "viewed") return { inline_keyboard: [[buy], [{ text: "🔕 Alerts Band Karo", callback_data: `mk:${msgId}:stop` }]] };
   if (a === "vip") return { inline_keyboard: [[buy], [{ text: "🔕 Alerts Band Karo", callback_data: `mk:${msgId}:stop` }]] };
   return { inline_keyboard: [[buy], [{ text: "🔕 Alerts Band Karo", callback_data: `mk:${msgId}:stop` }]] };
 }

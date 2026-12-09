@@ -64,3 +64,5 @@ describe("restock campaign insights", () => {
     expect(prompt).toContain('"buyers":1');
   });
 });
+
+ it("uses the seven-day lifecycle window and single-message order attribution",()=>{const c={...campaign,attribution_hours:168,title:"Reorder"};const ms=[{...message("old","1"),attribution_hours:168},{...message("new","1"),created_at:"2026-12-02T00:00:00Z",sent_at:"2026-12-02T00:00:00Z",attribution_hours:168}];const os=[{...order("1","2026-12-06T00:00:00Z",250),attributed_message_id:"new"}];const r=buildCampaignReport(c,ms,[],os,Date.parse("2026-12-10T00:00:00Z"));expect(r.engagement.revenue.INR).toBe(250);expect(r.engagement.buyers_24h).toBe(1);expect(r.window.hours).toBe(168);});

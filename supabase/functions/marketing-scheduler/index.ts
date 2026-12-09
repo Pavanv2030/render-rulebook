@@ -1,0 +1,7 @@
+import { createClient } from 'npm:@supabase/supabase-js@2';
+import { corsHeaders } from 'npm:@supabase/supabase-js@2/cors';
+import { authenticateCronRequest } from '../_shared/cron-auth.ts';
+import { runLifecycle } from '../_shared/lifecycle-service.ts';
+Deno.serve(async req=>{const json=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers:{...corsHeaders,'Content-Type':'application/json'}});if(req.method==='OPTIONS')return new Response('ok',{headers:corsHeaders});if(req.method!=='POST')return json({error:'Method not allowed'},405);const denied=authenticateCronRequest(req);if(denied)return json({error:denied.status===500?'Scheduler configuration missing':'Unauthorized'},denied.status);const body=await req.json().catch(()=>null);if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).length)return json({error:'Expected an empty object'},400);const url=Deno.env.get('SUPABASE_URL'),key=Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');if(!url||!key)return json({error:'Service not configured'},503);const db=createClient(url,key);const work=runLifecycle(db).catch(async()=>{console.error('Lifecycle scheduler failed');await db.from('marketing_scheduler_state').update({last_summary:{error:'Campaign run failed'}}).eq('id',1);});
+ // @ts-ignore EdgeRuntime exists in the hosted runtime
+ if(typeof EdgeRuntime!=='undefined')EdgeRuntime.waitUntil(work);else await work;return json({accepted:true},202);});

@@ -1,3 +1,4 @@
+import LifecycleCampaigns, { CustomerCampaignStatus } from "./LifecycleCampaigns";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Eye, RefreshCw, Save, Send, Ban } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -75,6 +76,7 @@ export function CustomerOverview({ customerId, onClose, apiFetch, baseUrl, refre
     <div className="flex flex-wrap items-center gap-3"><code className="text-xs break-all">{customerId}</code>{c?.customer_code && <span className="text-xs text-muted-foreground">{c.customer_code}</span>}<span className="text-xs">{c?.is_blocked ? "Blocked" : "Active"}</span><Button size="icon" variant="outline" title="Refresh customer" aria-label="Refresh customer" onClick={load} disabled={loading}><RefreshCw /></Button>{c && <Button variant="outline" size="sm" disabled={busy} onClick={() => { if (confirm(`${c.is_blocked ? "Unblock" : "Block"} this customer?`)) act("block_customer", { telegram_id: customerId, block: !c.is_blocked }); }}><Ban />{c.is_blocked ? "Unblock" : "Block"}</Button>}</div>
     {error && <p role="alert" className="text-destructive text-sm">{error}</p>}{notice && <p role="status" className="text-primary text-sm">{notice}</p>}
     {report && <><div className="grid grid-cols-2 md:grid-cols-4 gap-4 py-4 border-y border-border">{[["Wallet INR", money(report.wallet.balance_inr)], ["Wallet USDT", money(report.wallet.balance_usdt, "USDT")], ["Orders / Delivered", `${report.stats.orders} / ${report.stats.delivered}`], ["Delivered purchases", `${money(report.stats.spent_inr)} · ${money(report.stats.spent_usdt, "USDT")}`]].map(([title, value]) => <div key={title}><p className="text-xs text-muted-foreground">{title}</p><p className="font-semibold mt-1">{value}</p></div>)}</div>
+      <CustomerCampaignStatus report={report.lifecycle} customerId={customerId} onAction={act} busy={busy} />
       <div className="flex flex-wrap gap-2" role="tablist" aria-label="Customer records">{["orders", "transactions", "payments", "topups", "notes"].map(k => <Button key={k} role="tab" aria-selected={tab === k} size="sm" variant={tab === k ? "default" : "outline"} onClick={() => setTab(k)}>{k === "transactions" ? "Wallet activity" : k === "topups" ? "Top-ups" : k === "notes" ? "Internal notes" : label(k)} ({report.totals[k]})</Button>)}</div>
       <DataTable headings={headings} rows={cells} /><AdminPagination label={tab} page={pages[tab] || 1} total={report.totals[tab]} busy={loading} onChange={page => setPages(p => ({ ...p, [tab]: page }))} />
       {tab === "notes" && <form className="space-y-2" onSubmit={e => { e.preventDefault(); act("customer_note", { customer_id: customerId, note }, true); }}><label className="text-sm" htmlFor="customer-note">Internal note</label><textarea id="customer-note" className={`${field} w-full`} rows={3} maxLength={2000} value={note} onChange={e => setNote(e.target.value)} /><Button disabled={busy || !note.trim()} type="submit"><Save />Save note</Button></form>}
@@ -98,7 +100,7 @@ export function MarketingPanel({ apiFetch, baseUrl, refreshSignal = 0 }: Api) {
   const s = data?.settings, t = data?.totals, c = data?.comparison;
   const rate = (x: any) => x?.customers ? `${((x.buyers / x.customers) * 100).toFixed(1)}%` : "—";
   return <section className="space-y-4" aria-label="Marketing">
-    <div className="flex flex-wrap justify-between items-center gap-3"><div><h2 className="text-xl font-bold">Restock alerts</h2><p className="text-xs text-muted-foreground mt-1">Last 30 days. Alerts go only to people who tapped Notify me, recently checked a sold-out item, or VIP buyers.</p></div><Button variant="outline" onClick={load} disabled={loading}><RefreshCw className={loading ? "animate-spin" : ""} />Refresh</Button></div>
+    <div className="flex flex-wrap justify-between items-center gap-3"><div><h2 className="text-xl font-bold">Restock alerts</h2><p className="text-xs text-muted-foreground mt-1">Last 30 days · Automatic sold-out subscriptions and matching VIP buyers.</p></div><Button variant="outline" onClick={load} disabled={loading}><RefreshCw className={loading ? "animate-spin" : ""} />Refresh</Button></div>
     {error && <p role="alert" className="text-destructive text-sm">{error}</p>}
     {s && <div className="flex flex-wrap gap-4 items-center py-3 border-y border-border text-sm">
       <label className="flex gap-2 items-center"><input type="checkbox" checked={s.restock_alerts_enabled} disabled={saving} onChange={e => update({ restock_alerts_enabled: e.target.checked })} />Restock alerts on</label>
@@ -111,6 +113,7 @@ export function MarketingPanel({ apiFetch, baseUrl, refreshSignal = 0 }: Api) {
     <p className="text-xs text-muted-foreground">Purchases within 24 hours are "attributed", not proof the alert caused them. Compare with the holdout group, and wait for more data before drawing conclusions.</p>
     <h3 className="font-semibold pt-2">Recent restocks</h3>
     <DataTable headings={["Uploaded", "Country / Type", "Added", "Result"]} rows={(data?.events || []).map((e: any) => [time(e.uploaded_at), `${e.country} · ${e.account_type}`, e.qty_added, e.summary ? Object.entries(e.summary).map(([k, v]) => `${label(k)}: ${v}`).join(", ") : "Sending…"])} />
+    <LifecycleCampaigns apiFetch={apiFetch} baseUrl={baseUrl} refreshSignal={refreshSignal} />
     <h3 className="font-semibold pt-2">VIP customers</h3>
     <DataTable headings={["Customer", "Orders (90d)", "Spend (90d)", "Last purchase"]} rows={(data?.vips || []).slice(0, 50).map((v: any) => [v.customer_id, v.orders_90d, money(v.spend_90d), time(v.last_purchase)])} />
   </section>;

@@ -252,6 +252,37 @@ export type Database = {
         }
         Relationships: []
       }
+      customer_issues: {
+        Row: {
+          created_at: string
+          customer_id: string
+          id: string
+          kind: string
+          note: string
+          resolved_at: string | null
+          status: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          customer_id: string
+          id?: string
+          kind: string
+          note: string
+          resolved_at?: string | null
+          status?: string
+        }
+        Update: {
+          created_at?: string
+          customer_id?: string
+          id?: string
+          kind?: string
+          note?: string
+          resolved_at?: string | null
+          status?: string
+        }
+        Relationships: []
+      }
       customer_wallets: {
         Row: {
           balance_inr: number
@@ -357,6 +388,70 @@ export type Database = {
         }
         Relationships: []
       }
+      lifecycle_campaigns: {
+        Row: {
+          cooldown_days: number
+          delay_minutes: number
+          enabled: boolean
+          key: string
+          title: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          cooldown_days?: number
+          delay_minutes?: number
+          enabled?: boolean
+          key: string
+          title: string
+          updated_at?: string
+        }
+        Update: {
+          cooldown_days?: number
+          delay_minutes?: number
+          enabled?: boolean
+          key?: string
+          title?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      lifecycle_runs: {
+        Row: {
+          campaign_key: string
+          completed_at: string | null
+          id: string
+          mode: string
+          started_at: string
+          summary: NonNullable<Json>
+        }
+        ComputedFields: never
+        Insert: {
+          campaign_key: string
+          completed_at?: string | null
+          id?: string
+          mode?: string
+          started_at?: string
+          summary?: NonNullable<Json>
+        }
+        Update: {
+          campaign_key?: string
+          completed_at?: string | null
+          id?: string
+          mode?: string
+          started_at?: string
+          summary?: NonNullable<Json>
+        }
+        Relationships: [
+          {
+            foreignKeyName: "lifecycle_runs_campaign_key_fkey"
+            columns: ["campaign_key"]
+            isOneToOne: false
+            referencedRelation: "lifecycle_campaigns"
+            referencedColumns: ["key"]
+          },
+        ]
+      }
       login_requests: {
         Row: {
           created_at: string
@@ -397,6 +492,28 @@ export type Database = {
         }
         Relationships: []
       }
+      marketing_audit: {
+        Row: {
+          action: string
+          created_at: string
+          detail: NonNullable<Json>
+          id: string
+        }
+        ComputedFields: never
+        Insert: {
+          action: string
+          created_at?: string
+          detail: NonNullable<Json>
+          id?: string
+        }
+        Update: {
+          action?: string
+          created_at?: string
+          detail?: NonNullable<Json>
+          id?: string
+        }
+        Relationships: []
+      }
       marketing_clicks: {
         Row: {
           action: string
@@ -427,68 +544,159 @@ export type Database = {
           },
         ]
       }
+      marketing_interests: {
+        Row: {
+          account_type: string
+          chat_id: string
+          country: string
+          episode_at: string
+          id: string
+          viewed_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          account_type: string
+          chat_id: string
+          country: string
+          episode_at?: string
+          id?: string
+          viewed_at?: string
+        }
+        Update: {
+          account_type?: string
+          chat_id?: string
+          country?: string
+          episode_at?: string
+          id?: string
+          viewed_at?: string
+        }
+        Relationships: []
+      }
       marketing_messages: {
         Row: {
+          account_type: string | null
           arm: string
+          attribution_hours: number
           audience: string | null
+          campaign_key: string | null
           category: string
           chat_id: string
+          country: string | null
           created_at: string
+          due_at: string | null
+          event_key: string | null
           id: string
           idempotency_key: string
           provider_message_id: string | null
+          reference_order: string | null
           restock_id: string | null
+          run_id: string | null
           sent_at: string | null
           status: string
           suppression_reason: string | null
         }
         ComputedFields: never
         Insert: {
+          account_type?: string | null
           arm?: string
+          attribution_hours?: number
           audience?: string | null
+          campaign_key?: string | null
           category: string
           chat_id: string
+          country?: string | null
           created_at?: string
+          due_at?: string | null
+          event_key?: string | null
           id?: string
           idempotency_key: string
           provider_message_id?: string | null
+          reference_order?: string | null
           restock_id?: string | null
+          run_id?: string | null
           sent_at?: string | null
           status?: string
           suppression_reason?: string | null
         }
         Update: {
+          account_type?: string | null
           arm?: string
+          attribution_hours?: number
           audience?: string | null
+          campaign_key?: string | null
           category?: string
           chat_id?: string
+          country?: string | null
           created_at?: string
+          due_at?: string | null
+          event_key?: string | null
           id?: string
           idempotency_key?: string
           provider_message_id?: string | null
+          reference_order?: string | null
           restock_id?: string | null
+          run_id?: string | null
           sent_at?: string | null
           status?: string
           suppression_reason?: string | null
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "marketing_messages_run_id_fkey"
+            columns: ["run_id"]
+            isOneToOne: false
+            referencedRelation: "lifecycle_runs"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       marketing_preferences: {
         Row: {
           chat_id: string
           paused: boolean
           updated_at: string
+          weekly_digest: boolean
         }
         ComputedFields: never
         Insert: {
           chat_id: string
           paused?: boolean
           updated_at?: string
+          weekly_digest?: boolean
         }
         Update: {
           chat_id?: string
           paused?: boolean
           updated_at?: string
+          weekly_digest?: boolean
+        }
+        Relationships: []
+      }
+      marketing_scheduler_state: {
+        Row: {
+          claim: string | null
+          id: number
+          last_finished_at: string | null
+          last_started_at: string | null
+          last_summary: Json | null
+          lease_until: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          claim?: string | null
+          id?: number
+          last_finished_at?: string | null
+          last_started_at?: string | null
+          last_summary?: Json | null
+          lease_until?: string | null
+        }
+        Update: {
+          claim?: string | null
+          id?: number
+          last_finished_at?: string | null
+          last_started_at?: string | null
+          last_summary?: Json | null
+          lease_until?: string | null
         }
         Relationships: []
       }
@@ -498,6 +706,8 @@ export type Database = {
           daily_cap: number
           holdout_percent: number
           id: number
+          interval_max_days: number
+          interval_min_days: number
           quiet_end_hour: number
           quiet_start_hour: number
           restock_alerts_enabled: boolean
@@ -512,6 +722,8 @@ export type Database = {
           daily_cap?: number
           holdout_percent?: number
           id?: number
+          interval_max_days?: number
+          interval_min_days?: number
           quiet_end_hour?: number
           quiet_start_hour?: number
           restock_alerts_enabled?: boolean
@@ -525,6 +737,8 @@ export type Database = {
           daily_cap?: number
           holdout_percent?: number
           id?: number
+          interval_max_days?: number
+          interval_min_days?: number
           quiet_end_hour?: number
           quiet_start_hour?: number
           restock_alerts_enabled?: boolean
@@ -1130,6 +1344,27 @@ export type Database = {
         }
         Returns: Json
       }
+      claim_campaign_message: {
+        Args: {
+          _arm: string
+          _audience: string
+          _category: string
+          _chat_id: string
+          _country: string
+          _due: string
+          _hours: number
+          _key: string
+          _reason: string
+          _reference: string
+          _restock_id: string
+          _run_id: string
+          _service?: boolean
+          _status: string
+          _type: string
+        }
+        Returns: Json
+      }
+      claim_marketing_scheduler: { Args: { _claim: string }; Returns: boolean }
       credit_seller_submission: {
         Args: {
           _chat_id: string

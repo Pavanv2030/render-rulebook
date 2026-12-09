@@ -1,0 +1,47 @@
+CREATE TABLE public.lifecycle_campaigns (key text PRIMARY KEY, title text NOT NULL, enabled boolean NOT NULL DEFAULT false, delay_minutes integer NOT NULL DEFAULT 0 CHECK(delay_minutes BETWEEN 0 AND 525600), cooldown_days integer NOT NULL DEFAULT 7 CHECK(cooldown_days BETWEEN 0 AND 365), updated_at timestamptz NOT NULL DEFAULT now());
+GRANT ALL ON public.lifecycle_campaigns TO service_role;
+ALTER TABLE public.lifecycle_campaigns ENABLE ROW LEVEL SECURITY;
+INSERT INTO public.lifecycle_campaigns(key,title,delay_minutes,cooldown_days) VALUES ('prospect','New-customer follow-up',240,7),('checkout','Unpaid checkout',30,0),('care','First-order care',30,0),('second','First-to-second purchase',10080,7),('reorder','Active buyer reorder',0,7),('at_risk','At-risk follow-up',10080,7),('winback','Lapsed win-back',30240,30),('vip','VIP repeat purchase',0,7),('milestone','VIP milestone',0,0),('digest','Weekly stock digest',0,7);
+CREATE TABLE public.lifecycle_runs (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), campaign_key text NOT NULL REFERENCES public.lifecycle_campaigns(key), started_at timestamptz NOT NULL DEFAULT now(), completed_at timestamptz, summary jsonb NOT NULL DEFAULT '{}', mode text NOT NULL DEFAULT 'live');
+GRANT ALL ON public.lifecycle_runs TO service_role;
+ALTER TABLE public.lifecycle_runs ENABLE ROW LEVEL SECURITY;
+CREATE TABLE public.marketing_interests (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), chat_id text NOT NULL, country text NOT NULL, account_type text NOT NULL CHECK(account_type IN ('regular','aged')), viewed_at timestamptz NOT NULL DEFAULT now(), episode_at timestamptz NOT NULL DEFAULT now(), UNIQUE(chat_id,country,account_type));
+GRANT ALL ON public.marketing_interests TO service_role;
+ALTER TABLE public.marketing_interests ENABLE ROW LEVEL SECURITY;
+CREATE TABLE public.customer_issues (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), customer_id text NOT NULL, kind text NOT NULL CHECK(kind IN ('complaint','refund','replacement','delivery')), note text NOT NULL, status text NOT NULL DEFAULT 'open' CHECK(status IN ('open','resolved')), created_at timestamptz NOT NULL DEFAULT now(), resolved_at timestamptz);
+GRANT ALL ON public.customer_issues TO service_role;
+ALTER TABLE public.customer_issues ENABLE ROW LEVEL SECURITY;
+CREATE TABLE public.marketing_audit (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), action text NOT NULL, detail jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
+GRANT ALL ON public.marketing_audit TO service_role;
+ALTER TABLE public.marketing_audit ENABLE ROW LEVEL SECURITY;
+CREATE TABLE public.marketing_scheduler_state (id integer PRIMARY KEY DEFAULT 1 CHECK(id=1), claim uuid, lease_until timestamptz, last_started_at timestamptz, last_finished_at timestamptz, last_summary jsonb);
+GRANT ALL ON public.marketing_scheduler_state TO service_role;
+ALTER TABLE public.marketing_scheduler_state ENABLE ROW LEVEL SECURITY;
+INSERT INTO public.marketing_scheduler_state(id) VALUES(1);
+ALTER TABLE public.marketing_preferences ADD COLUMN IF NOT EXISTS weekly_digest boolean NOT NULL DEFAULT false;
+ALTER TABLE public.marketing_settings ADD COLUMN IF NOT EXISTS interval_min_days integer NOT NULL DEFAULT 3, ADD COLUMN IF NOT EXISTS interval_max_days integer NOT NULL DEFAULT 30;
+ALTER TABLE public.marketing_messages ADD COLUMN IF NOT EXISTS campaign_key text, ADD COLUMN IF NOT EXISTS run_id uuid REFERENCES public.lifecycle_runs(id), ADD COLUMN IF NOT EXISTS event_key text, ADD COLUMN IF NOT EXISTS country text, ADD COLUMN IF NOT EXISTS account_type text, ADD COLUMN IF NOT EXISTS reference_order text, ADD COLUMN IF NOT EXISTS due_at timestamptz, ADD COLUMN IF NOT EXISTS attribution_hours integer NOT NULL DEFAULT 24;
+CREATE INDEX ON public.marketing_messages(chat_id,created_at DESC);
+CREATE INDEX ON public.marketing_messages(run_id);
+CREATE INDEX ON public.customer_issues(customer_id) WHERE status='open';
+CREATE OR REPLACE FUNCTION public.claim_campaign_message(_chat_id text,_key text,_category text,_audience text,_arm text,_status text,_reason text,_run_id uuid,_restock_id uuid,_country text,_type text,_reference text,_due timestamptz,_hours integer,_service boolean DEFAULT false) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=public AS $$
+DECLARE msg public.marketing_messages; s public.marketing_settings; nday integer; nweek integer;
+BEGIN
+ PERFORM pg_advisory_xact_lock(hashtextextended('marketing:'||_chat_id,0));
+ IF _chat_id !~ '^[0-9]+$' THEN RETURN jsonb_build_object('skip','invalid_customer'); END IF;
+ IF EXISTS(SELECT 1 FROM public.marketing_preferences WHERE chat_id=_chat_id AND paused) OR EXISTS(SELECT 1 FROM public.customers WHERE telegram_id=_chat_id AND is_blocked) OR EXISTS(SELECT 1 FROM public.customer_issues WHERE customer_id=_chat_id AND status='open') OR EXISTS(SELECT 1 FROM public.orders WHERE customer_id=_chat_id AND (delivery_state='unconfirmed' OR status IN ('approved','payment_received'))) THEN RETURN jsonb_build_object('skip','excluded'); END IF;
+ IF EXISTS(SELECT 1 FROM public.marketing_messages WHERE idempotency_key=_key) THEN RETURN jsonb_build_object('skip','duplicate'); END IF;
+ SELECT * INTO s FROM public.marketing_settings WHERE id=1;
+ IF s.id IS NULL THEN RETURN jsonb_build_object('skip','settings_missing'); END IF;
+ IF NOT _service AND _status='sending' THEN
+ SELECT count(*) FILTER(WHERE coalesce(sent_at,created_at)>now()-interval '24 hours'),count(*) INTO nday,nweek FROM public.marketing_messages WHERE chat_id=_chat_id AND category<>'care' AND status IN ('sent','sending','unconfirmed') AND coalesce(sent_at,created_at)>now()-interval '7 days';
+ IF nday>=s.daily_cap OR nweek>=s.weekly_cap THEN RETURN jsonb_build_object('skip','frequency_cap'); END IF;
+ END IF;
+ INSERT INTO public.marketing_messages(chat_id,category,audience,arm,status,suppression_reason,idempotency_key,run_id,restock_id,campaign_key,event_key,country,account_type,reference_order,due_at,attribution_hours) VALUES(_chat_id,_category,_audience,_arm,_status,_reason,_key,_run_id,_restock_id,_category,_key,_country,_type,_reference,_due,_hours) RETURNING * INTO msg;
+ RETURN to_jsonb(msg);
+END $$;
+REVOKE ALL ON FUNCTION public.claim_campaign_message(text,text,text,text,text,text,text,uuid,uuid,text,text,text,timestamptz,integer,boolean) FROM public,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.claim_campaign_message(text,text,text,text,text,text,text,uuid,uuid,text,text,text,timestamptz,integer,boolean) TO service_role;
+CREATE OR REPLACE FUNCTION public.claim_marketing_scheduler(_claim uuid) RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=public AS $$ BEGIN UPDATE public.marketing_scheduler_state SET claim=_claim,lease_until=now()+interval '10 minutes',last_started_at=now() WHERE id=1 AND (lease_until IS NULL OR lease_until<now()); RETURN FOUND; END $$;
+REVOKE ALL ON FUNCTION public.claim_marketing_scheduler(uuid) FROM public,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.claim_marketing_scheduler(uuid) TO service_role;

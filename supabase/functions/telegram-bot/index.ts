@@ -1,3 +1,4 @@
+import { recordProductInterest } from "../_shared/lifecycle-service.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { handleSellInput } from "./sell.ts";
 import { escapeTelegram } from "../_shared/security.ts";
@@ -889,24 +890,48 @@ Deno.serve(async (req) => {
     // ════════════════════════════════════════════
     // 📣 Marketing alert buttons + alert preferences
     // ════════════════════════════════════════════
+    if (input === "/weekly" || input === "/stopweekly") {
+      await supabase.from("marketing_preferences").upsert({chat_id:chatId,weekly_digest:input === "/weekly",updated_at:new Date().toISOString()});
+      await sendMsg(BOT_TOKEN,chatId,input === "/weekly" ? "Weekly stock update on kar diya. Band karna ho toh /stopweekly bhejo." : "Weekly stock update band kar diya.",undefined,lang);
+      return new Response(JSON.stringify({ok:true}),{headers:corsHeaders});
+    }
     if (input === "/stopalerts" || input === "/startalerts") {
       const paused = input === "/stopalerts";
       await supabase.from("marketing_preferences").upsert({ chat_id: chatId, paused, updated_at: new Date().toISOString() });
       if (paused) await supabase.from("stock_alerts").delete().eq("chat_id", chatId);
       await sendMsg(BOT_TOKEN, chatId, paused
-        ? "🔕 Theek hai, ab aapko koi stock alert nahi bhejenge. Dobara chahiye toh /startalerts bhejo."
+        ? "🔕 Theek hai, ab aapko koi marketing message nahi bhejenge. Dobara chahiye toh /startalerts bhejo."
         : "🔔 Done! Ab restock hone par aapko alert milega. Band karna ho toh /stopalerts bhejo.", undefined, lang);
       return new Response(JSON.stringify({ ok: true }), { headers: corsHeaders });
     }
     if (input.startsWith("mk:")) {
       const [, msgId, action] = input.split(":");
       if (!/^[0-9a-f-]{36}$/i.test(msgId || "")) return new Response(JSON.stringify({ ok: true }), { headers: corsHeaders });
-      const { data: msg } = await supabase.from("marketing_messages").select("id, chat_id, restock_id").eq("id", msgId).maybeSingle();
+      const { data: msg } = await supabase.from("marketing_messages").select("id, chat_id, restock_id, country, account_type, reference_order, campaign_key").eq("id", msgId).maybeSingle();
       if (!msg || msg.chat_id !== chatId) return new Response(JSON.stringify({ ok: true }), { headers: corsHeaders });
       await supabase.from("marketing_clicks").insert({ message_id: msg.id, action: String(action).slice(0, 20) });
-      const { data: ev } = msg.restock_id ? await supabase.from("restock_events").select("country, account_type").eq("id", msg.restock_id).maybeSingle() : { data: null };
-      if (action === "buy" && ev) {
-        input = `country_${ev.country}`;
+      const { data: restock } = msg.restock_id ? await supabase.from("restock_events").select("country, account_type").eq("id", msg.restock_id).maybeSingle() : { data: null };
+      const ev = restock || (msg.country ? {country:msg.country,account_type:msg.account_type}:null);
+      if (action === "help") {
+        input = "support";
+      } else if (action === "checkout" && msg.reference_order) {
+        const {data:order} = await supabase.from("orders").select("*").eq("order_id",msg.reference_order).eq("customer_id",chatId).maybeSingle();
+        const {data:payments}=await supabase.from("razorpay_payments").select("status,provider_status,expires_at").eq("reference_id",msg.reference_order);
+        if(!order || order.status!=="pending" || (payments||[]).some(p=>["paid","captured","pending","processing"].includes(p.status)||["captured","authorized"].includes(p.provider_status||"")||(p.expires_at&&Date.parse(p.expires_at)<Date.now()))) {
+          await sendMsg(BOT_TOKEN,chatId,"Ye payment ab continue nahi kar sakte. Current order status check kar lo.",{inline_keyboard:[[{text:"My orders",callback_data:"check_status"}]]},lang);
+          return new Response(JSON.stringify({ok:true}),{headers:corsHeaders});
+        }
+        await supabase.from("conversation_states").update({pending_order_id:order.order_id,state:"awaiting_payment",selected_country:order.country,selected_type:order.account_type,selected_quantity:order.quantity}).eq("chat_id",chatId);
+        await sendMsg(BOT_TOKEN,chatId,`Order ${order.order_id} · ${order.currency} ${order.amount}`,{inline_keyboard:[[{text:"Pay from wallet",callback_data:`pay_wallet_${order.order_id}`}],[{text:"UPI Auto-Pay",callback_data:`pay_razorpay_${order.order_id}`}],[{text:"Cancel",callback_data:"cancel"}]]},lang);
+        return new Response(JSON.stringify({ok:true}),{headers:corsHeaders});
+      } else if (action === "buy" && ev) {
+        const stock=await getStock(supabase,ev.country);
+        const available=ev.account_type==="aged"?stock.aged:stock.regular;
+        if(available>0){
+          await supabase.from("conversation_states").update({state:"awaiting_type",selected_country:ev.country,selected_type:ev.account_type}).eq("chat_id",chatId);
+          state={...state,selected_country:ev.country,selected_type:ev.account_type};
+          input=ev.account_type==="aged"?"type_aged":"type_regular";
+        }else input=`country_${ev.country}`;
       } else if (action === "notify" && ev) {
         await supabase.from("stock_alerts").upsert({ chat_id: chatId, country: ev.country, account_type: ev.account_type, notified: false }, { onConflict: "chat_id,country,account_type" });
         await supabase.from("marketing_preferences").upsert({ chat_id: chatId, paused: false, updated_at: new Date().toISOString() });
@@ -940,6 +965,7 @@ Deno.serve(async (req) => {
       await supabase.from("conversation_states").update({ state: "awaiting_type", selected_country: code, updated_at: new Date().toISOString() }).eq("chat_id", chatId);
 
       // Remember sold-out checks so this customer gets one alert when stock returns
+      for (const type of ["regular", "aged"]) if ((type === "regular" ? stock.regular : stock.aged) > 0) await recordProductInterest(supabase,chatId,code,type);
       const soldOut = [stock.regular === 0 ? "regular" : null, stock.aged === 0 ? "aged" : null].filter(Boolean);
       if (soldOut.length && !chatId.startsWith("web_")) {
         await supabase.from("marketing_views").insert(soldOut.map(t => ({ chat_id: chatId, country: code, account_type: t })));
@@ -977,6 +1003,7 @@ Deno.serve(async (req) => {
       const label = type === "aged" ? "👑 Aged" : "📦 Regular";
       const country = COUNTRIES.find(c => c.code === selectedCountry);
 
+      await recordProductInterest(supabase,chatId,selectedCountry,type);
       await supabase.from("conversation_states").update({ state: "awaiting_quantity", selected_type: type, updated_at: new Date().toISOString() }).eq("chat_id", chatId);
 
       await sendMsg(BOT_TOKEN, chatId,
