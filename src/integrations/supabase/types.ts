@@ -390,27 +390,45 @@ export type Database = {
       }
       lifecycle_campaigns: {
         Row: {
+          audience: string | null
           cooldown_days: number
+          created_at: string
           delay_minutes: number
           enabled: boolean
           key: string
+          kind: string
+          schedule_type: string | null
+          start_at: string | null
+          template_body: string | null
           title: string
           updated_at: string
         }
         ComputedFields: never
         Insert: {
+          audience?: string | null
           cooldown_days?: number
+          created_at?: string
           delay_minutes?: number
           enabled?: boolean
           key: string
+          kind?: string
+          schedule_type?: string | null
+          start_at?: string | null
+          template_body?: string | null
           title: string
           updated_at?: string
         }
         Update: {
+          audience?: string | null
           cooldown_days?: number
+          created_at?: string
           delay_minutes?: number
           enabled?: boolean
           key?: string
+          kind?: string
+          schedule_type?: string | null
+          start_at?: string | null
+          template_body?: string | null
           title?: string
           updated_at?: string
         }

@@ -134,7 +134,7 @@ export function buildCampaignReport(campaign: RestockCampaign, messages: Campaig
       buy_clicks: uniqueAction("buy") + uniqueAction("checkout"),
       notify_clicks: uniqueAction("notify"),
       stop_clicks: uniqueAction("stop"),
-      by_audience: Object.fromEntries(["subscriber", "viewed", "vip", "lifecycle"].map(audience => [audience, audienceMetrics(messages.filter(message => message.audience === audience), campaignClicks, orders, now)])),
+      by_audience: Object.fromEntries([...new Set(["subscriber", "viewed", "vip", "lifecycle", ...messages.map(message => message.audience)])].map(audience => [audience, audienceMetrics(messages.filter(message => message.audience === audience), campaignClicks, orders, now)])),
     },
     comparison: {
       treatment,

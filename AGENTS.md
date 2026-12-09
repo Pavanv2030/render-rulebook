@@ -17,4 +17,4 @@
 - Marketing rules (VIP, caps, quiet hours, stable holdout) live in _shared/marketing.ts with tests; automatic stock subscribers are never held out, and the holdout comparison is the only causal measure.
 - Campaign Insights uses admin-authenticated aggregate reports and on-demand AI explanations; never send customer identities to the model, and never let analysis mutate campaigns, orders, or alert settings.
 
-- Lifecycle campaigns share server-side segmentation and transactional customer message claims with restocks, so cross-campaign caps and duplicate protection cannot race; managed cron authentication protects scheduled entrypoints.
+- Lifecycle and admin-created custom campaigns share server-side segmentation and transactional customer message claims with restocks, so cross-campaign caps and duplicate protection cannot race; the managed 15-minute cron entrypoint also evaluates custom one-time and recurring IST schedules.

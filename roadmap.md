@@ -10,3 +10,4 @@
 - [x] Verify and deploy scheduler; dry run, test sends and controlled activation.
 - [x] Complaint/refund/replacement/delivery issue tracking and promotional suppression in both admin panels.
 - [ ] Profit tracking: needs product cost and payment-fee figures.
+- [x] Editable lifecycle messages and admin-created custom templates with audiences, IST schedules, tests, and histories in both admin panels.
